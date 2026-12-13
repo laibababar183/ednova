@@ -14,3 +14,7 @@ select = ["E", "F", "I", "B", "UP"]
 testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+    # mongomock (test-only fake DB) calls datetime.utcnow() internally
+    "ignore:datetime.datetime.utcnow:DeprecationWarning:mongomock.*",
+]

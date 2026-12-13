@@ -5,6 +5,7 @@
 fastapi==0.168.0
 uvicorn[standard]==0.56.0
 pydantic-settings==2.16.4
+email-validator==2.4.0
 python-multipart==0.0.34
 httpx==0.29.0
 
@@ -16,10 +17,7 @@ pyjwt==2.15.1
 bcrypt==5.1.0
 cryptography==51.0.1
 
-# Google OAuth 2.0 + Classroom API v1 (FR-002, FR-003)
-google-api-python-client==2.204.1
-google-auth==2.63.5
-google-auth-oauthlib==1.5.0
+# Google OAuth 2.0 + Classroom API v1 (FR-002, FR-003) are called over REST with httpx (above)
 
 # AI / RAG (FR-006 to FR-010): LangChain + Groq + Pinecone
 langchain==1.6.0

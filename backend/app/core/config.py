@@ -12,6 +12,8 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     backend_url: str = "http://localhost:8000"
+    # Website ka URL; Google OAuth ke baad browser yahan wapas bheja jata hai (FR-002)
+    frontend_url: str = "http://localhost:3000"
     cors_origins: str = "http://localhost:3000"
 
     jwt_secret: str = ""

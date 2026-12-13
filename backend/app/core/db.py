@@ -1,0 +1,51 @@
+"""MongoDB connection and indexes (SRS 4.4 data design, NFR-09 data integrity)."""
+
+import logging
+from datetime import UTC, datetime
+
+from pymongo import ASCENDING, MongoClient
+from pymongo.database import Database
+
+from app.core.config import Settings
+
+logger = logging.getLogger("ednova")
+
+# TTL values for short-lived records
+LOGIN_ATTEMPT_TTL_SECONDS = 15 * 60
+OAUTH_LOGIN_CODE_TTL_SECONDS = 2 * 60
+
+
+def create_database(settings: Settings) -> Database:
+    """Settings se MongoDB database handle banata hai. MongoClient pehli query tak connect nahi karta."""
+    client: MongoClient = MongoClient(settings.mongodb_uri, tz_aware=True, serverSelectionTimeoutMS=5000)
+    return client[settings.mongodb_db]
+
+
+def ensure_indexes(db: Database) -> None:
+    """Zaroori unique aur TTL indexes banata hai (SRS 4.4: identity aur external IDs par unique index)."""
+    db.users.create_index("email", unique=True)
+    db.users.create_index("google_sub", unique=True, sparse=True)
+    db.google_connections.create_index("user_id", unique=True)
+    db.courses.create_index([("user_id", ASCENDING), ("gcr_course_id", ASCENDING)], unique=True)
+    db.login_attempts.create_index("key")
+    db.login_attempts.create_index("created_at", expireAfterSeconds=LOGIN_ATTEMPT_TTL_SECONDS)
+    db.oauth_login_codes.create_index("code_hash", unique=True)
+    db.oauth_login_codes.create_index("created_at", expireAfterSeconds=OAUTH_LOGIN_CODE_TTL_SECONDS)
+
+
+def try_ensure_indexes(db: Database) -> None:
+    """Startup par indexes banane ki koshish; Mongo band ho to app crash nahi hoti, sirf error log hota hai."""
+    try:
+        ensure_indexes(db)
+    except Exception as exc:  # noqa: BLE001 - startup must survive a missing database
+        logger.error("Could not create MongoDB indexes: %s", type(exc).__name__)
+
+
+def utcnow() -> datetime:
+    """Abhi ka waqt UTC timezone ke saath deta hai."""
+    return datetime.now(UTC)
+
+
+def as_utc(value: datetime) -> datetime:
+    """Naive datetime ko UTC maan leta hai, takay comparisons hamesha sahi hon."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
