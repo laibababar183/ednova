@@ -1,0 +1,3 @@
+# Keep LF everywhere so prettier/ruff checks pass on every OS (Windows autocrlf would add CRLF).
+* text=auto eol=lf
+*.pdf binary

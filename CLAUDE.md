@@ -1,0 +1,66 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+EDNOVA is an FYP (Air University). It is an AI academic companion for Google Classroom, made of a website and a Chrome extension. The spec is `EDNOVA_SRS_SDS.pdf` (v1.1) and it is the source of truth. Use `/srs` to look up the exact FR/BR/NFR/API/UC text before implementing or changing a feature. 
+The project is being built from scratch. The "implemented UI" screenshots in SRS Section 5.4 are dummy mockups; there is no existing code to find.
+
+## Communication
+- Talk to the user in Roman Urdu. Identifiers and commit messages stay in English.
+
+## Coding rules
+- Every function or method gets a comment or docstring saying what it does. The text may be in Roman Urdu or English.
+- Reference the SRS IDs that code implements in its comments, e.g. `# FR-006, BR-04: retrieval sirf selected course namespace se`. Use FR/BR/NFR/API/SEC/UC IDs, looked up with `/srs`.
+- Deliver complete, ready-to-run code: no placeholders, no `TODO: implement`, no `...` stubs. Include the imports, the dependency entries (`requirements.txt` / `package.json`), the new variables in `.env.example`, and the commands to run it.
+- Every module ships with its tests in the same change: pytest for `backend/`, and the JS test runner for `web/` and `extension/`. Cover the relevant acceptance criteria and the Chapter 6 test cases (UT-xx). Run the tests before saying the work is done.
+
+## Layout and commands
+- `backend/`: Python 3.11+ (the local machine has 3.12) + FastAPI.
+  - Uses venv + pip: runtime deps go in `requirements.txt`, dev deps in `requirements-dev.txt`, both pinned with `==`. No Poetry/uv.
+  - Data lives in MongoDB 8.0 and Pinecone; AI uses LangChain + Groq, and transcription uses Whisper.
+  - Layout: `app/{core,api/routes,models,services,ai,workers}`. `app.main:create_app(settings)` is the app factory.
+  - Run every command from `backend/` (the venv is `backend/venv`):
+    - Setup: `python -m venv venv && venv/Scripts/python -m pip install -r requirements-dev.txt`
+    - Run: `venv/Scripts/python -m uvicorn app.main:app --reload`
+    - Test: `venv/Scripts/python -m pytest`
+    - Lint/format: `venv/Scripts/ruff check . --exclude venv` and `venv/Scripts/ruff format . --exclude venv`
+  - Tests build their settings with `make_settings(...)` from `tests/conftest.py` (`_env_file=None`), so they never read the real `.env`.
+- `web/`: Next.js 14 (App Router, JavaScript, `.jsx` for components), React 18, npm. The `@/` alias points to `web/`.
+  - Commands: `npm run dev | build | lint | format | test`. Tests run on Vitest + jsdom + Testing Library.
+- `extension/`: React 18 + Vite, Chrome Manifest V3 (`public/manifest.json`), npm. Chromium only.
+  - Commands: `npm run dev | build | lint | format | test`.
+  - `npm run build` creates `dist/`. Load that folder in `chrome://extensions` with "Load unpacked".
+- Stay on these major versions: Next 14, React 18 and ESLint 8 (legacy `.eslintrc` config). Don't upgrade to newer majors without asking.
+- Env files:
+  - Each app has its own example file: `backend/.env.example`, `web/.env.example` and `extension/.env.example`. The real files are `backend/.env`, `web/.env.local` and `extension/.env`, and all of them are gitignored.
+  - Keep each `.env.example` updated with variable names only, never real values. When you add a new setting, also add it to `Settings` in `app/core/config.py` and to `configured_services()` if it is a service key.
+  - `NEXT_PUBLIC_*` and `VITE_*` values get bundled into the client, so they must never hold secrets.
+
+## Architecture rules (never violate)
+- Google OAuth happens only on the website/backend. Google tokens are stored encrypted server-side and never reach the extension, the client or the logs (BR-01, SEC-01).
+- The extension calls only the FastAPI REST API. It has no direct MongoDB or Pinecone access, does no embeddings and computes no analytics (CON-04).
+- Every endpoint checks user/course/meeting ownership. Cross-user access must be denied (NFR-05).
+- RAG retrieval is limited to the selected course's Pinecone namespace. If no chunk passes the threshold, return an "insufficient course content" response without calling the LLM (BR-04, Algorithm 1).
+- Sync is polling-based and incremental (version_hash diff). Update `last_synced_at` only when the whole sync succeeds; on failure keep the old value (BR-05).
+- Host-only meeting actions are checked server-side (BR-06). The AI notetaker must be visibly indicated (BR-07).
+- Label AI-generated quizzes, notes and summaries as supplementary study aids (BR-08). Never infer missing grades or submissions (BR-09).
+- User-facing errors are generic, with no stack traces or provider secrets. Detailed logs carry a correlation ID (NFR-11).
+
+## Decided vs TBD
+Still undecided in the SRS: the embedding model, WebRTC signaling and STUN/TURN, the Whisper streaming/chunk strategy, the payment provider (Stripe or PayPal) and its plans, the engagement-score weights, the retention policy and hosting. Don't silently pick one. Propose a choice to the user, and once confirmed, record it here.
+
+## Build order
+Work in this order:
+1. Foundation
+2. M-02 Auth/GCR and the basic website
+3. M-03 Knowledge base sync
+4. M-01 RAG chat and study tools
+5. M-07 Extension v1
+6. M-04 Meetings (do a WebRTC PoC first)
+7. M-05 Notetaker
+8. M-08 Analytics
+9. The rest of M-06 (search/export, subscription last)
+
+## Git
+Hosted on GitHub. Commit directly to `main` (no feature-branch/PR flow).
