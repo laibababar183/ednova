@@ -47,7 +47,20 @@ The project is being built from scratch. The "implemented UI" screenshots in SRS
 - Label AI-generated quizzes, notes and summaries as supplementary study aids (BR-08). Never infer missing grades or submissions (BR-09).
 - User-facing errors are generic, with no stack traces or provider secrets. Detailed logs carry a correlation ID (NFR-11).
 
+## Backend patterns (follow in new modules)
+- **Errors:** raise `AppError(status, code, message)` from `app/core/errors.py`. Raise `ServiceNotConfigured("x")` when a key is missing; it returns 503 and the app doesn't crash. Validation errors return 400, and their response never echoes the user's input.
+- **Dependencies:** use the `Annotated` aliases from `app/core/deps.py`: `CurrentUser`, `DbDep`, `SettingsDep`. Never use `= Depends(...)` defaults, because ruff B008 flags them.
+- **Course access:** any course-scoped endpoint must call `course_service.get_owned_course(db, user["_id"], course_id)` (NFR-05, BR-02).
+- **Google access:** get Google access tokens only through `google_tokens.get_valid_access_token(...)`, which refreshes the token and marks it reauth when needed. Google tokens are stored encrypted (`TokenCipher`) and never appear in a response.
+- **Google client:** call Google only through `app/integrations/google_client.py` (httpx REST; no Google SDKs). Inject it as a dependency with `get_google_client` or `get_optional_google_client`.
+- **Deletion:** any module that stores per-user data must call `account_deletion.register_data_step(...)` so that deleting data or an account also removes it (FR-004).
+- **Backend tests:**
+  - Tests use mongomock (`make_db()`) and `FakeGoogleClient` (`tests/fakes.py`), injected via `app.dependency_overrides`. Use the `app_client`, `fake_google` and `signup()` helpers from `tests/conftest.py`. No real keys or network.
+  - Use `example.com` emails in tests: `email-validator` rejects the `.test` domain.
+- **Web components:** keep logic in `web/components/*`; pages are thin wrappers that pass navigation callbacks. Call the API only via `lib/api.js` (`apiRequest`, `ApiError`). The session JWT lives in localStorage (`lib/auth.js`). Web tests mock `fetch` with `test-utils/fetchMock.js`.
+
 ## Decided vs TBD
+Decided: session = EDNOVA JWT (60 min) in localStorage (web) and chrome.storage.local (extension) (TBD-09); Google sign-in is part of M-02.
 Still undecided in the SRS: the embedding model, WebRTC signaling and STUN/TURN, the Whisper streaming/chunk strategy, the payment provider (Stripe or PayPal) and its plans, the engagement-score weights, the retention policy and hosting. Don't silently pick one. Propose a choice to the user, and once confirmed, record it here.
 
 ## Build order
