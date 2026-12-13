@@ -1,3 +1,5 @@
+import "./globals.css";
+
 export const metadata = {
   title: "EDNOVA",
   description: "AI academic companion for Google Classroom",
