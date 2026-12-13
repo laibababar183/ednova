@@ -1,0 +1,1 @@
+"""EDNOVA backend application package."""

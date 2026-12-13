@@ -1,0 +1,62 @@
+"""Backend settings, loaded from environment variables / backend/.env (NFR-04: secrets only via env)."""
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Saari backend settings. Keys khali hon to bhi app start ho jati hai."""
+
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    app_env: str = "development"
+    backend_url: str = "http://localhost:8000"
+    cors_origins: str = "http://localhost:3000"
+
+    jwt_secret: str = ""
+    jwt_expires_minutes: int = 60
+    token_encryption_key: str = ""
+
+    mongodb_uri: str = "mongodb://localhost:27017"
+    mongodb_db: str = "ednova"
+
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = "http://localhost:8000/api/google/callback"
+
+    pinecone_api_key: str = ""
+    pinecone_index: str = "ednova"
+
+    groq_api_key: str = ""
+    groq_model: str = ""
+
+    whisper_api_key: str = ""
+
+    sync_interval_minutes: int = 30
+
+    @property
+    def is_production(self) -> bool:
+        """True jab app production mein chal rahi ho."""
+        return self.app_env.lower() == "production"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        """CORS_ORIGINS ko commas par tod kar list banata hai (CI-01: website/extension origins)."""
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    def configured_services(self) -> dict[str, bool]:
+        """Har external service ki keys set hain ya nahi. Sirf True/False deta hai, value kabhi nahi (NFR-04)."""
+        return {
+            "auth": bool(self.jwt_secret and self.token_encryption_key),
+            "google": bool(self.google_client_id and self.google_client_secret),
+            "pinecone": bool(self.pinecone_api_key),
+            "groq": bool(self.groq_api_key and self.groq_model),
+            "whisper": bool(self.whisper_api_key),
+        }
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Settings ka ek cached instance deta hai, takay .env baar baar na parhni pare."""
+    return Settings()
