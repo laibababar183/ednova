@@ -4,12 +4,12 @@ from fastapi.testclient import TestClient
 
 from app.core.errors import CORRELATION_HEADER, resolve_correlation_id
 from app.main import create_app
-from tests.conftest import make_settings
+from tests.conftest import make_db, make_settings
 
 
 def _client_with_failing_route() -> TestClient:
     """Aisi app banata hai jis ka ek route jaan boojh kar exception phenkta hai."""
-    app = create_app(make_settings())
+    app = create_app(make_settings(), db=make_db())
 
     @app.get("/boom")
     def boom() -> None:
