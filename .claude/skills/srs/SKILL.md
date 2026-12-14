@@ -30,4 +30,21 @@ The spec is `EDNOVA_SRS_SDS.pdf` at the repo root. Diagrams are images; only the
    - Section 5.3: REST API
    - Chapter 6: test cases (UT-xx)
    - Appendix D: TBD list
-4. Report the requirement statement, its acceptance criteria, its dependencies and any related BR, quoted from the spec. If the spec marks something as TBD, say so; don't invent a value.
+4. Check the diagrams too. They are images, and text extraction misses them, so open the ones for the module you are working on. Figures:
+   - 4.1: architecture
+   - 4.2–4.4: sequence diagrams; 4.4 is GCR sync (UC-08)
+   - 4.5–4.6: activity/state; 4.6 is the knowledge-base sync state diagram
+   - 4.7: ER diagram
+   - 4.8: DFD
+   - 4.9: class diagram
+   - 4.10: deployment
+   - 4.11–4.17: storyboards
+   - Section 5.4 screenshots are dummy mockups; ignore them.
+
+   How to view a figure:
+   - Grep `ednova.txt` for `Figure 4.x:` to find its caption. The image is often on the page just before the caption.
+   - The backend venv's pypdf needs Pillow, so don't install into the project venv. Use a scratch venv: `python -m venv "<scratchpad>/pdfvenv" && "<scratchpad>/pdfvenv/Scripts/python.exe" -m pip install -q pypdf pillow`.
+   - Save the page images with `PdfReader(pdf).pages[N-1].images` → `img.image.save("<scratchpad>/figs/pageN_j.png")`, then open the PNG with Read.
+   - The page index N is the PDF page number, which can be one page off from the printed number.
+   - Compare the plan against the diagram as well as the text, and say where they differ.
+5. Report the requirement statement, its acceptance criteria, its dependencies and any related BR, quoted from the spec. If the spec marks something as TBD, say so; don't invent a value.

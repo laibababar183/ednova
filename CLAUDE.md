@@ -53,15 +53,31 @@ The project is being built from scratch. The "implemented UI" screenshots in SRS
 - **Course access:** any course-scoped endpoint must call `course_service.get_owned_course(db, user["_id"], course_id)` (NFR-05, BR-02).
 - **Google access:** get Google access tokens only through `google_tokens.get_valid_access_token(...)`, which refreshes the token and marks it reauth when needed. Google tokens are stored encrypted (`TokenCipher`) and never appear in a response.
 - **Google client:** call Google only through `app/integrations/google_client.py` (httpx REST; no Google SDKs). Inject it as a dependency with `get_google_client` or `get_optional_google_client`.
-- **Deletion:** any module that stores per-user data must call `account_deletion.register_data_step(...)` so that deleting data or an account also removes it (FR-004).
+- **Deletion:** any module that stores per-user data must call `account_deletion.register_data_step(DeletionStep(name, fn))` so that deleting data or an account also removes it (FR-004). `fn` receives a `DeletionContext` (db, user_id, vector_store). Failed steps go to `deletion_jobs`, and the scheduler retries them.
+- **Knowledge base (M-03):**
+  - Vectors live only in `course_namespace(course_id)`, one namespace per user-course record, with `course_id`/`source_id`/`version`/`text` metadata. Use the `VectorStore` interface (`app/integrations/vector_store.py`); never call Pinecone directly.
+  - Sync status vocabulary is `pending | syncing | success | failed`, mapped to the Figure 4.6 states in `app/models/sync.py`. Only `sync_service._finish_course` may set `last_synced_at`, and only on full success (BR-05).
 - **Backend tests:**
-  - Tests use mongomock (`make_db()`) and `FakeGoogleClient` (`tests/fakes.py`), injected via `app.dependency_overrides`. Use the `app_client`, `fake_google` and `signup()` helpers from `tests/conftest.py`. No real keys or network.
+  - Tests use mongomock (`make_db()`), `FakeGoogleClient` (with Classroom content and Drive files) and `FakeVectorStore` (`tests/fakes.py`), injected via `app.dependency_overrides`. Use the `app_client`, `fake_google`, `fake_store` and `signup()` helpers from `tests/conftest.py`. Build PDFs with `make_pdf()`. No real keys or network.
+  - Test settings default to `sync_enabled=False`, so the scheduler never starts in tests.
   - Use `example.com` emails in tests: `email-validator` rejects the `.test` domain.
 - **Web components:** keep logic in `web/components/*`; pages are thin wrappers that pass navigation callbacks. Call the API only via `lib/api.js` (`apiRequest`, `ApiError`). The session JWT lives in localStorage (`lib/auth.js`). Web tests mock `fetch` with `test-utils/fetchMock.js`.
 
 ## Decided vs TBD
-Decided: session = EDNOVA JWT (60 min) in localStorage (web) and chrome.storage.local (extension) (TBD-09); Google sign-in is part of M-02.
-Still undecided in the SRS: the embedding model, WebRTC signaling and STUN/TURN, the Whisper streaming/chunk strategy, the payment provider (Stripe or PayPal) and its plans, the engagement-score weights, the retention policy and hosting. Don't silently pick one. Propose a choice to the user, and once confirmed, record it here.
+Decided:
+- Session: EDNOVA JWT (60 min) in localStorage (web) and chrome.storage.local (extension) (TBD-09). Google sign-in is part of M-02.
+- Embeddings: Pinecone Inference `llama-text-embed-v2` (1024 dims). The same Pinecone key covers it; there is no separate embedding provider.
+- TBD-01 polling and retry:
+  - Each course syncs every 30 min; a scheduler tick runs every 5 min.
+  - Google calls retry 3 times with backoff on 429/5xx.
+  - A failed item is retried next cycle. After 5 failures, it is retried at most once every 6 h.
+- TBD-02 file types:
+  - Indexed: item title/description, Google Docs, Google Slides, PDF and .txt/.md.
+  - Recorded as unsupported, not failed: everything else, including images, video, links, Forms, Sheets, DOCX/PPTX, files over 20 MB and scanned PDFs (there is no OCR).
+- TBD-03 chunking: 1000 characters with 150 overlap. Top-k and the relevance threshold are still open (M-01).
+- Manual "Sync now" (`POST /api/courses/{id}/sync`, 5-min cooldown) is an addition the user approved; it is not in the SRS.
+
+Still undecided in the SRS: WebRTC signaling and STUN/TURN, the Whisper streaming/chunk strategy, the payment provider (Stripe or PayPal) and its plans, the engagement-score weights, the retention policy and hosting. Don't silently pick one. Propose a choice to the user, and once confirmed, record it here.
 
 ## Build order
 Work in this order:
