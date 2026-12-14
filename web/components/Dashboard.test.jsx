@@ -135,3 +135,125 @@ describe("Dashboard (FR-023)", () => {
     expect(onSignedOut).toHaveBeenCalled();
   });
 });
+
+describe("Dashboard course sync (FR-012, M-03)", () => {
+  it("explains a failed update but keeps the last successful time (BR-05)", async () => {
+    mockFetch(
+      dashboardRoutes(CONNECTED, [
+        {
+          id: "c3",
+          name: "AI-210 Machine Learning",
+          sync_status: "failed",
+          last_synced_at: "2026-12-01T10:00:00Z",
+          sync_error: "google_quota_exceeded",
+          sync_error_message:
+            "Google Classroom is busy right now. EDNOVA will try again automatically.",
+        },
+      ]),
+    );
+    render(<Dashboard onSignedOut={vi.fn()} />);
+    expect(
+      await screen.findByText(/Last update failed · Last updated/),
+    ).toBeTruthy();
+    expect(screen.getByText(/Google Classroom is busy right now/)).toBeTruthy();
+  });
+
+  it("starts a manual sync and refreshes the status", async () => {
+    let synced = false;
+    const { calls } = mockFetch({
+      ...dashboardRoutes(CONNECTED),
+      "GET /api/courses": () => ({
+        body: {
+          courses: [
+            {
+              id: "c2",
+              name: "CS-305 Algorithms",
+              sync_status: synced ? "success" : "failed",
+              last_synced_at: "2026-12-01T10:00:00Z",
+            },
+          ],
+        },
+      }),
+      "POST /api/courses/c2/sync": () => {
+        synced = true;
+        return {
+          status: 202,
+          body: { status: "syncing", message: "Updating course content." },
+        };
+      },
+    });
+    render(<Dashboard onSignedOut={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Sync CS-305 Algorithms now" }),
+    );
+
+    expect(await screen.findByText("Updating course content.")).toBeTruthy();
+    expect(await screen.findByText(/Up to date/)).toBeTruthy();
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  });
+
+  it("shows the cooldown message when syncing again too soon", async () => {
+    mockFetch({
+      ...dashboardRoutes(CONNECTED, [COURSES[1]]),
+      "POST /api/courses/c2/sync": {
+        status: 429,
+        body: {
+          error: "sync_too_soon",
+          message:
+            "This course was updated a moment ago. Please try again in a few minutes.",
+        },
+      },
+    });
+    render(<Dashboard onSignedOut={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Sync CS-305 Algorithms now" }),
+    );
+    expect(await screen.findByText(/updated a moment ago/)).toBeTruthy();
+  });
+
+  it("hides Sync now until Google is connected", async () => {
+    mockFetch(dashboardRoutes(NOT_CONNECTED, [COURSES[1]]));
+    render(<Dashboard onSignedOut={vi.fn()} />);
+    await screen.findByText("CS-305 Algorithms");
+    expect(screen.queryByRole("button", { name: /Sync .* now/ })).toBeNull();
+  });
+
+  it("refreshes automatically while a course is still syncing", async () => {
+    let calls = 0;
+    mockFetch({
+      ...dashboardRoutes(CONNECTED),
+      "GET /api/courses": () => {
+        calls += 1;
+        return {
+          body: {
+            courses: [
+              {
+                ...COURSES[0],
+                sync_status: calls < 3 ? "syncing" : "success",
+                last_synced_at: calls < 3 ? null : "2026-12-02T10:00:00Z",
+              },
+            ],
+          },
+        };
+      },
+    });
+    render(<Dashboard onSignedOut={vi.fn()} pollInterval={10} />);
+    expect(await screen.findByText(/Up to date/)).toBeTruthy();
+    expect(calls).toBe(3);
+  });
+
+  it("stops polling after the limit when sync never finishes", async () => {
+    let calls = 0;
+    mockFetch({
+      ...dashboardRoutes(CONNECTED),
+      "GET /api/courses": () => {
+        calls += 1;
+        return { body: { courses: [COURSES[0]] } };
+      },
+    });
+    render(<Dashboard onSignedOut={vi.fn()} pollInterval={5} maxPolls={2} />);
+    await screen.findByText("Waiting for first sync");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls).toBe(3); // pehla load + 2 refresh, phir band
+  });
+});
