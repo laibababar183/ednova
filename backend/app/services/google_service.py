@@ -1,6 +1,7 @@
 """Google sign-in and Classroom connection (FR-001, FR-002, UC-01 2a, UC-03, BR-01, SEC-01)."""
 
 import logging
+from collections.abc import Callable
 from datetime import timedelta
 from urllib.parse import urlencode
 
@@ -67,8 +68,12 @@ def handle_callback(
     state: str | None,
     error: str | None,
     nonce_cookie: str | None,
+    on_connected: Callable[[ObjectId], None] | None = None,
 ) -> str:
-    """API-04: Google callback sambhalta hai aur website ka redirect URL deta hai. Har nateeja redirect hai."""
+    """API-04: Google callback sambhalta hai aur website ka redirect URL deta hai. Har nateeja redirect hai.
+
+    `on_connected(user_id)` courses import hone ke baad chalta hai (route isse initial sync shuru karta hai).
+    """
     try:
         claims = decode_signed_token(state or "", STATE_PURPOSE, settings)
     except InvalidTokenError:
@@ -83,15 +88,25 @@ def handle_callback(
                 return frontend_redirect(settings, error="invalid_state")
             return _complete_login(db, settings, client, code)
         if mode == "connect":
-            return _complete_connect(db, settings, client, str(claims.get("sub", "")), code)
+            return _complete_connect(db, settings, client, str(claims.get("sub", "")), code, on_connected)
     except GoogleError as exc:
         logger.warning("Google OAuth callback failed: %s", exc.kind)
         return frontend_redirect(settings, error="provider_error", mode=str(mode))
     return frontend_redirect(settings, error="invalid_state")
 
 
-def _complete_connect(db: Database, settings: Settings, client: GoogleClient, user_id: str, code: str) -> str:
-    """UC-03 steps 4-6: tokens lekar encrypt karke save karta hai; Classroom scope na mile to kuch save nahi."""
+def _complete_connect(
+    db: Database,
+    settings: Settings,
+    client: GoogleClient,
+    user_id: str,
+    code: str,
+    on_connected: Callable[[ObjectId], None] | None = None,
+) -> str:
+    """UC-03 steps 4-6: tokens lekar encrypt karke save karta hai; Classroom scope na mile to kuch save nahi.
+
+    UC-08 trigger: courses import ho jayein to `on_connected` se initial sync shuru hoti hai (API-04).
+    """
     try:
         user = db.users.find_one({"_id": ObjectId(user_id), "status": "active"})
     except InvalidId:
@@ -112,6 +127,8 @@ def _complete_connect(db: Database, settings: Settings, client: GoogleClient, us
     except AppError as exc:
         logger.warning("Initial course import failed: %s", exc.error)
         return frontend_redirect(settings, status="connected", mode="connect", courses="error")
+    if on_connected is not None and count > 0:
+        on_connected(user["_id"])
     return frontend_redirect(settings, status="connected", mode="connect", courses=str(count))
 
 

@@ -1,16 +1,13 @@
 """Course endpoints (API-05, FR-003, FR-005, BR-02)."""
 
-from typing import Literal
-
 from fastapi import APIRouter
 
 from app.core.deps import CurrentUser, DbDep
 from app.models.course import CourseListResponse, CourseOut, course_out
+from app.models.sync import SyncStatus
 from app.services import course_service
 
 router = APIRouter(prefix="/api/courses", tags=["courses"])
-
-SyncStatus = Literal["pending", "syncing", "success", "failed"]
 
 
 @router.get("")

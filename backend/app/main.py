@@ -14,6 +14,7 @@ from app.api.routes.courses import router as courses_router
 from app.api.routes.google import router as google_router
 from app.api.routes.health import router as health_router
 from app.api.routes.settings import router as settings_router
+from app.api.routes.sync import router as sync_router
 from app.core.config import Settings, get_settings
 from app.core.db import create_database, try_ensure_indexes
 from app.core.errors import (
@@ -24,13 +25,18 @@ from app.core.errors import (
     unhandled_exception_handler,
     validation_error_handler,
 )
+from app.workers.scheduler import start_scheduler, stop_scheduler
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Server start hone par MongoDB indexes banata hai (SRS 4.4)."""
+    """Server start par MongoDB indexes (SRS 4.4) aur polling scheduler (FR-011); band hote waqt scheduler stop."""
     try_ensure_indexes(app.state.db)
-    yield
+    scheduler = start_scheduler(app)
+    try:
+        yield
+    finally:
+        stop_scheduler(scheduler)
 
 
 def create_app(settings: Settings | None = None, db: Database | None = None) -> FastAPI:
@@ -60,6 +66,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     app.include_router(auth_router)
     app.include_router(google_router)
     app.include_router(courses_router)
+    app.include_router(sync_router)
     app.include_router(settings_router)
     app.include_router(account_router)
     return app
