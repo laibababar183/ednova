@@ -14,7 +14,7 @@ from app.core.security import TokenCipher
 from app.integrations.google_client import GoogleError
 from app.main import create_app
 from app.services import account_deletion
-from app.services.account_deletion import DeletionStep
+from app.services.account_deletion import DeletionContext, DeletionStep
 from tests.conftest import signup
 from tests.fakes import FakeGoogleClient
 
@@ -153,7 +153,7 @@ def test_partial_failure_is_reported_queued_and_locks_account(
 ) -> None:
     """UC-15 exceptions / SEC-09: ek step fail ho to 207, retry queue mein record, account login ke liye band."""
 
-    def broken(db: Database, user_id: ObjectId) -> None:
+    def broken(ctx: DeletionContext) -> None:
         """Hamesha fail hone wala test step."""
         raise RuntimeError("vector store down")
 
@@ -178,7 +178,7 @@ def test_partial_failure_is_reported_queued_and_locks_account(
 def test_register_data_step_adds_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
     """Baad ke modules register_data_step se apna cleanup jod saken."""
     monkeypatch.setattr(account_deletion, "DATA_STEPS", list(account_deletion.DATA_STEPS))
-    account_deletion.register_data_step(DeletionStep("chat_history", lambda db, uid: None))
+    account_deletion.register_data_step(DeletionStep("chat_history", lambda ctx: None))
     assert account_deletion.DATA_STEPS[-1].name == "chat_history"
 
 

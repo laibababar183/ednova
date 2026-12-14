@@ -48,8 +48,10 @@ def test_connect_imports_all_enrolled_courses(app_client: TestClient, fake_googl
     first = courses[2]
     assert first["gcr_course_id"] == "gcr-301"
     assert first["alternate_link"] == "https://c/301"
-    assert first["sync_status"] == "pending"
-    assert first["last_synced_at"] is None
+    # API-04/UC-08: connect ke baad initial sync background mein chal chuki (courses khali hain, phir bhi success)
+    assert first["sync_status"] == "success"
+    assert first["last_synced_at"] is not None
+    assert first["sync_error"] is None
 
 
 def test_course_import_failure_keeps_connection(

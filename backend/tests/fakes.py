@@ -5,6 +5,7 @@ from urllib.parse import urlencode
 
 from app.core.db import utcnow
 from app.integrations.google_client import CLASSROOM_SCOPES, GoogleError, GoogleProfile, GoogleTokens
+from app.integrations.vector_store import VectorRecord, VectorStoreError
 
 
 class FakeGoogleClient:
@@ -24,6 +25,15 @@ class FakeGoogleClient:
         self.refresh_calls = 0
         self.access_tokens_seen: list[str] = []
         self._counter = 0
+        # M-03: course content, keyed by GCR course ID; Drive files keyed by file ID
+        self.materials: dict[str, list[dict]] = {}
+        self.coursework: dict[str, list[dict]] = {}
+        self.announcements: dict[str, list[dict]] = {}
+        self.drive_files: dict[str, dict] = {}
+        self.content_error: GoogleError | None = None
+        self.drive_meta_errors: dict[str, GoogleError] = {}
+        self.download_errors: dict[str, GoogleError] = {}
+        self.downloads: list[str] = []
 
     def _next_token(self, prefix: str) -> str:
         """Har baar naya fake token string banata hai."""
@@ -74,14 +84,132 @@ class FakeGoogleClient:
             raise self.list_error
         return list(self.courses)
 
+    def _content(self, store: dict[str, list[dict]], course_id: str) -> list[dict]:
+        """Course content deta hai, ya set kiya hua listing error (jaise GCR timeout, UT-06)."""
+        if self.content_error:
+            raise self.content_error
+        return [dict(item) for item in store.get(course_id, [])]
+
     def list_course_materials(self, access_token: str, course_id: str) -> list[dict]:
-        """Fake: koi material nahi."""
-        return []
+        """Set kiye hue materials."""
+        return self._content(self.materials, course_id)
 
     def list_coursework(self, access_token: str, course_id: str) -> list[dict]:
-        """Fake: koi assignment nahi."""
-        return []
+        """Set kiye hue assignments."""
+        return self._content(self.coursework, course_id)
 
     def list_announcements(self, access_token: str, course_id: str) -> list[dict]:
-        """Fake: koi announcement nahi."""
-        return []
+        """Set kiye hue announcements."""
+        return self._content(self.announcements, course_id)
+
+    def add_drive_file(
+        self, file_id: str, name: str, mime_type: str, content: bytes, modified: str = "2026-12-01T10:00:00Z"
+    ) -> dict:
+        """Fake Drive file banata hai aur item ki `materials` mein lagane wala attachment deta hai."""
+        self.drive_files[file_id] = {
+            "meta": {"id": file_id, "name": name, "mimeType": mime_type, "modifiedTime": modified},
+            "content": content,
+        }
+        return {"driveFile": {"driveFile": {"id": file_id, "title": name, "alternateLink": f"https://drive/{file_id}"}}}
+
+    def get_drive_file(self, access_token: str, file_id: str) -> dict:
+        """Drive metadata; file na ho to not_found."""
+        if file_id in self.drive_meta_errors:
+            raise self.drive_meta_errors[file_id]
+        if file_id not in self.drive_files:
+            raise GoogleError("not_found", 404)
+        return dict(self.drive_files[file_id]["meta"])
+
+    def download_drive_file(self, access_token: str, file_id: str, max_bytes: int) -> bytes:
+        """File content; size limit ya set kiya hua error."""
+        return self._file_bytes(file_id, max_bytes)
+
+    def export_drive_file(self, access_token: str, file_id: str, mime_type: str, max_bytes: int) -> bytes:
+        """Google Doc/Slides ka text export (fake mein wahi content)."""
+        return self._file_bytes(file_id, max_bytes)
+
+    def _file_bytes(self, file_id: str, max_bytes: int) -> bytes:
+        """Download/export ka mushtarka hissa: error, not_found, too_large, phir content."""
+        self.downloads.append(file_id)
+        if file_id in self.download_errors:
+            raise self.download_errors[file_id]
+        if file_id not in self.drive_files:
+            raise GoogleError("not_found", 404)
+        content = self.drive_files[file_id]["content"]
+        if len(content) > max_bytes:
+            raise GoogleError("too_large")
+        return content
+
+
+def make_pdf(*pages: str) -> bytes:
+    """Test ke liye asli (chhota) PDF banata hai; har argument ek page ka text hai (sirf ASCII)."""
+    objects: list[bytes] = []
+    page_ids = [3 + i * 2 for i in range(len(pages))]
+    font_id = 3 + len(pages) * 2
+    objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+    objects.append(f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>".encode())
+    for pid, text in zip(page_ids, pages, strict=True):
+        safe = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        stream = f"BT /F1 12 Tf 72 720 Td ({safe}) Tj ET".encode()
+        objects.append(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {pid + 1} 0 R "
+            f"/Resources << /Font << /F1 {font_id} 0 R >> >> >>".encode()
+        )
+        objects.append(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref_at = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n".encode()
+    return bytes(out)
+
+
+class FakeVectorStore:
+    """In-memory VectorStore: namespaces, embed calls aur errors test se control hote hain (Pinecone ki jagah)."""
+
+    def __init__(self) -> None:
+        """Khali store; koi error set nahi."""
+        self.namespaces: dict[str, dict[str, VectorRecord]] = {}
+        self.embedded_texts: list[str] = []
+        self.embed_error: VectorStoreError | None = None
+        self.upsert_error: VectorStoreError | None = None
+        self.delete_error: VectorStoreError | None = None
+
+    def embed_passages(self, texts: list[str]) -> list[list[float]]:
+        """Har text ka chhota deterministic vector; embed hue texts record hote hain (UT-05 check)."""
+        if self.embed_error:
+            raise self.embed_error
+        self.embedded_texts.extend(texts)
+        return [[float(len(t)), float(sum(map(ord, t)) % 997), 1.0] for t in texts]
+
+    def upsert(self, namespace: str, records: list[VectorRecord]) -> None:
+        """Records namespace mein rakhta hai."""
+        if self.upsert_error:
+            raise self.upsert_error
+        space = self.namespaces.setdefault(namespace, {})
+        for record in records:
+            space[record.id] = record
+
+    def delete(self, namespace: str, ids: list[str]) -> None:
+        """Diye gaye IDs mitata hai."""
+        if self.delete_error:
+            raise self.delete_error
+        for vector_id in ids:
+            self.namespaces.get(namespace, {}).pop(vector_id, None)
+
+    def delete_namespace(self, namespace: str) -> None:
+        """Poora namespace mitata hai."""
+        if self.delete_error:
+            raise self.delete_error
+        self.namespaces.pop(namespace, None)
+
+    def texts(self, namespace: str) -> list[str]:
+        """Namespace ke saare chunk texts (assertions ke liye)."""
+        return [r.metadata.get("text", "") for r in self.namespaces.get(namespace, {}).values()]

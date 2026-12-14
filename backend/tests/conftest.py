@@ -10,8 +10,9 @@ from pymongo.database import Database
 from app.core.config import Settings
 from app.core.db import ensure_indexes
 from app.integrations.google_client import get_google_client, get_optional_google_client
+from app.integrations.vector_store import get_optional_vector_store, get_vector_store
 from app.main import create_app
-from tests.fakes import FakeGoogleClient
+from tests.fakes import FakeGoogleClient, FakeVectorStore
 
 TEST_JWT_SECRET = "test-jwt-secret-that-is-long-enough-for-hs256"
 
@@ -25,8 +26,11 @@ def fast_bcrypt(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def make_settings(**overrides) -> Settings:
-    """Tests ke liye Settings banata hai jo asli backend/.env ko nahi parhti."""
-    return Settings(_env_file=None, **overrides)
+    """Tests ke liye Settings banata hai jo asli backend/.env ko nahi parhti.
+
+    Background scheduler tests mein band rehta hai, jab tak koi test khud `sync_enabled=True` na de.
+    """
+    return Settings(_env_file=None, **{"sync_enabled": False, **overrides})
 
 
 def configured_settings(**overrides) -> Settings:
@@ -71,11 +75,21 @@ def fake_google() -> FakeGoogleClient:
 
 
 @pytest.fixture
-def app_client(settings: Settings, db: Database, fake_google: FakeGoogleClient) -> TestClient:
-    """Configured settings, mongomock DB aur fake Google wali app ka client (redirects follow nahi karta)."""
+def fake_store() -> FakeVectorStore:
+    """Har test ke liye naya in-memory vector store (Pinecone ki jagah)."""
+    return FakeVectorStore()
+
+
+@pytest.fixture
+def app_client(
+    settings: Settings, db: Database, fake_google: FakeGoogleClient, fake_store: FakeVectorStore
+) -> TestClient:
+    """Configured settings, mongomock DB, fake Google aur fake vector store wali app (redirects follow nahi karta)."""
     app = create_app(settings, db=db)
     app.dependency_overrides[get_google_client] = lambda: fake_google
     app.dependency_overrides[get_optional_google_client] = lambda: fake_google
+    app.dependency_overrides[get_vector_store] = lambda: fake_store
+    app.dependency_overrides[get_optional_vector_store] = lambda: fake_store
     return TestClient(app, follow_redirects=False)
 
 

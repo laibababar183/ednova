@@ -9,6 +9,7 @@ import pytest
 from app.core.errors import ServiceNotConfigured
 from app.integrations.google_client import (
     CLASSROOM_API,
+    DRIVE_API,
     REVOKE_URL,
     TOKEN_URL,
     GoogleError,
@@ -19,9 +20,10 @@ from tests.conftest import make_settings
 SETTINGS = make_settings(google_client_id="client-id", google_client_secret="client-secret")
 
 
-def client_with(handler) -> HttpGoogleClient:
-    """Diye gaye handler wale MockTransport ke saath asli client banata hai."""
-    return HttpGoogleClient(SETTINGS, http=httpx.Client(transport=httpx.MockTransport(handler)))
+def client_with(handler, sleeps: list[float] | None = None) -> HttpGoogleClient:
+    """Diye gaye handler wale MockTransport ke saath asli client; retry ka intezar `sleeps` mein record hota hai."""
+    record = sleeps if sleeps is not None else []
+    return HttpGoogleClient(SETTINGS, http=httpx.Client(transport=httpx.MockTransport(handler)), sleep=record.append)
 
 
 def form(request: httpx.Request) -> dict[str, str]:
@@ -145,3 +147,83 @@ def test_fetch_profile_parses_userinfo() -> None:
     body = {"sub": "s1", "email": "a@example.com", "email_verified": True, "name": "A"}
     profile = client_with(lambda r: httpx.Response(200, content=json.dumps(body))).fetch_profile("at")
     assert (profile.sub, profile.email, profile.email_verified, profile.name) == ("s1", "a@example.com", True, "A")
+
+
+# ---- M-03: Drive content + retry/backoff (FR-010, FR-011, TBD-01) ----
+
+
+def test_drive_metadata_asks_only_for_version_fields() -> None:
+    """FR-011: version check ke liye sirf metadata fields maange jate hain, file download nahi hoti."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"id": "f1", "mimeType": "application/pdf", "modifiedTime": "t1"})
+
+    meta = client_with(handler).get_drive_file("access-1", "f1")
+    assert meta["modifiedTime"] == "t1"
+    assert str(seen[0].url).startswith(f"{DRIVE_API}/files/f1?")
+    assert "modifiedTime" in seen[0].url.params["fields"]
+    assert "alt" not in seen[0].url.params
+    assert seen[0].headers["Authorization"] == "Bearer access-1"
+
+
+def test_download_and_export_return_bytes() -> None:
+    """PDF download (alt=media) aur Google Docs ka text/plain export."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/export"):
+            assert request.url.params["mimeType"] == "text/plain"
+            return httpx.Response(200, content=b"doc text")
+        assert request.url.params["alt"] == "media"
+        return httpx.Response(200, content=b"%PDF-bytes")
+
+    client = client_with(handler)
+    assert client.download_drive_file("a", "f1", max_bytes=100) == b"%PDF-bytes"
+    assert client.export_drive_file("a", "d1", "text/plain", max_bytes=100) == b"doc text"
+
+
+def test_download_stops_when_file_is_too_large() -> None:
+    """TBD-02: 20 MB se bari file poori download nahi hoti; too_large error, retry bhi nahi."""
+    sleeps: list[float] = []
+    client = client_with(lambda r: httpx.Response(200, content=b"x" * 50), sleeps)
+    with pytest.raises(GoogleError) as info:
+        client.download_drive_file("a", "big", max_bytes=10)
+    assert info.value.kind == "too_large"
+    assert sleeps == []
+
+
+def test_missing_drive_file_is_not_found() -> None:
+    """404 alag kind deta hai (file delete ho chuki) aur retry nahi hota."""
+    sleeps: list[float] = []
+    with pytest.raises(GoogleError) as info:
+        client_with(lambda r: httpx.Response(404), sleeps).get_drive_file("a", "gone")
+    assert info.value.kind == "not_found"
+    assert sleeps == []
+
+
+def test_rate_limit_and_server_errors_retry_with_backoff() -> None:
+    """TBD-01: 429/5xx par 1s, 2s, 4s ke waqfe se retry; phir kamyabi."""
+    responses = iter([httpx.Response(429), httpx.Response(503), httpx.Response(200, json={"announcements": []})])
+    sleeps: list[float] = []
+    client = client_with(lambda r: next(responses), sleeps)
+    assert client.list_announcements("a", "c1") == []
+    assert sleeps == [1.0, 2.0]
+
+
+def test_retries_give_up_after_three_attempts() -> None:
+    """Teen retries ke baad bhi 5xx ho to error (sync is item/course ko failed mark karegi)."""
+    sleeps: list[float] = []
+    with pytest.raises(GoogleError) as info:
+        client_with(lambda r: httpx.Response(500), sleeps).list_course_materials("a", "c1")
+    assert info.value.kind == "provider_error"
+    assert sleeps == [1.0, 2.0, 4.0]
+
+
+def test_permission_errors_are_not_retried() -> None:
+    """403 jaisi pakki ghalti par dobara koshish bekaar hai."""
+    sleeps: list[float] = []
+    with pytest.raises(GoogleError) as info:
+        client_with(lambda r: httpx.Response(403), sleeps).list_coursework("a", "c1")
+    assert info.value.kind == "forbidden"
+    assert sleeps == []
