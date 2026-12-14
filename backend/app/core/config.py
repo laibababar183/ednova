@@ -29,13 +29,25 @@ class Settings(BaseSettings):
 
     pinecone_api_key: str = ""
     pinecone_index: str = "ednova"
+    # Index na ho to isi cloud/region mein serverless index banta hai (Starter plan: aws us-east-1)
+    pinecone_cloud: str = "aws"
+    pinecone_region: str = "us-east-1"
+    # Embeddings Pinecone Inference se (decided: llama-text-embed-v2, 1024 dims)
+    embedding_model: str = "llama-text-embed-v2"
+    embedding_dimension: int = 1024
 
     groq_api_key: str = ""
     groq_model: str = ""
 
     whisper_api_key: str = ""
 
+    # M-03 knowledge-base sync (FR-010..FR-012). Decided values for TBD-01/02/03 (see CLAUDE.md).
+    sync_enabled: bool = True
     sync_interval_minutes: int = 30
+    manual_sync_cooldown_minutes: int = 5
+    chunk_size: int = 1000
+    chunk_overlap: int = 150
+    max_file_mb: int = 20
 
     @property
     def is_production(self) -> bool:

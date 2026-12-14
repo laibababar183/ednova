@@ -1,9 +1,11 @@
-"""Google OAuth 2.0 + Classroom API v1 client (SI-01, SI-02, FR-002, FR-003).
+"""Google OAuth 2.0 + Classroom API v1 + Drive v3 client (SI-01, SI-02, FR-002, FR-003, FR-010).
 
 Talks to Google's REST endpoints with httpx. Tokens are never logged (SEC-01).
 Tests replace this with a fake through FastAPI dependency overrides, so no real keys are needed.
 """
 
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
@@ -21,6 +23,8 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 CLASSROOM_API = "https://classroom.googleapis.com/v1"
+DRIVE_API = "https://www.googleapis.com/drive/v3"
+DRIVE_FILE_FIELDS = "id,name,mimeType,modifiedTime,md5Checksum,size,webViewLink"
 
 LOGIN_SCOPES = ["openid", "email", "profile"]
 COURSES_SCOPE = "https://www.googleapis.com/auth/classroom.courses.readonly"
@@ -35,10 +39,15 @@ CLASSROOM_SCOPES = [
 ]
 
 HTTP_TIMEOUT_SECONDS = 15.0
+# TBD-01 decision: Classroom/Drive reads retry 3 times on 429/5xx/network errors with exponential backoff
+RETRY_DELAYS_SECONDS = (1.0, 2.0, 4.0)
 
 
 class GoogleError(Exception):
-    """Google se aane wala error. `kind`: invalid_grant, unauthorized, forbidden, rate_limited, provider_error."""
+    """Google se aane wala error.
+
+    `kind`: invalid_grant, unauthorized, forbidden, not_found, rate_limited, too_large, provider_error.
+    """
 
     def __init__(self, kind: str, status_code: int | None = None) -> None:
         super().__init__(kind)
@@ -96,13 +105,22 @@ class GoogleClient(Protocol):
     def list_announcements(self, access_token: str, course_id: str) -> list[dict]:
         """Course ke announcements."""
 
+    def get_drive_file(self, access_token: str, file_id: str) -> dict:
+        """Drive file ka metadata (mimeType, modifiedTime, md5Checksum, size)."""
+
+    def download_drive_file(self, access_token: str, file_id: str, max_bytes: int) -> bytes:
+        """Drive file ka content; max_bytes se bara ho to GoogleError('too_large')."""
+
+    def export_drive_file(self, access_token: str, file_id: str, mime_type: str, max_bytes: int) -> bytes:
+        """Google Docs/Slides ko diye gaye format (jaise text/plain) mein export karta hai."""
+
 
 def _error_from_response(response: httpx.Response) -> GoogleError:
     """HTTP status ko GoogleError kind mein badalta hai. Response body log/return nahi hota (SEC-01)."""
     status = response.status_code
     if status == 400 and _json_error(response) == "invalid_grant":
         return GoogleError("invalid_grant", status)
-    kind = {401: "unauthorized", 403: "forbidden", 429: "rate_limited"}.get(status, "provider_error")
+    kind = {401: "unauthorized", 403: "forbidden", 404: "not_found", 429: "rate_limited"}.get(status, "provider_error")
     return GoogleError(kind, status)
 
 
@@ -129,14 +147,23 @@ def _tokens_from_body(body: dict, fallback_scopes: list[str] | None = None) -> G
 class HttpGoogleClient:
     """Asli Google client jo httpx se Google ke REST endpoints call karta hai."""
 
-    def __init__(self, settings: Settings, http: httpx.Client | None = None) -> None:
-        """Google client ID/secret zaroori hain; na hon to 503 (service not configured)."""
+    def __init__(
+        self,
+        settings: Settings,
+        http: httpx.Client | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        """Google client ID/secret zaroori hain; na hon to 503 (service not configured).
+
+        `sleep` sirf tests ke liye badla jata hai takay retry ka intezar na karna pare.
+        """
         if not (settings.google_client_id and settings.google_client_secret):
             raise ServiceNotConfigured("google")
         self._client_id = settings.google_client_id
         self._client_secret = settings.google_client_secret
         self._redirect_uri = settings.google_redirect_uri
         self._http = http or httpx.Client(timeout=HTTP_TIMEOUT_SECONDS)
+        self._sleep = sleep
 
     def authorization_url(self, scopes: list[str], state: str) -> str:
         """Consent screen URL banata hai; offline access se refresh token milta hai (FR-002)."""
@@ -198,15 +225,52 @@ class HttpGoogleClient:
         if response.status_code != 200:
             raise _error_from_response(response)
 
+    def _with_retry(self, call: Callable[[], object]) -> object:
+        """Call chalata hai; 429/5xx/network error par backoff ke saath dobara (TBD-01, Section 4.6 risk table)."""
+        for delay in (*RETRY_DELAYS_SECONDS, None):
+            try:
+                return call()
+            except GoogleError as exc:
+                server_error = exc.kind == "provider_error" and (exc.status_code or 500) >= 500
+                if not (exc.kind == "rate_limited" or server_error) or delay is None:
+                    raise
+            self._sleep(delay)
+        raise GoogleError("provider_error")  # loop hamesha return/raise karta hai; ye line sirf type checker ke liye
+
     def _get(self, url: str, access_token: str, params: dict | None = None) -> dict:
-        """Bearer token ke saath GET; error par GoogleError."""
-        try:
-            response = self._http.get(url, params=params, headers={"Authorization": f"Bearer {access_token}"})
-        except httpx.HTTPError as exc:
-            raise GoogleError("provider_error") from exc
-        if response.status_code != 200:
-            raise _error_from_response(response)
-        return response.json()
+        """Bearer token ke saath GET (retry ke saath); error par GoogleError."""
+
+        def call() -> dict:
+            try:
+                response = self._http.get(url, params=params, headers={"Authorization": f"Bearer {access_token}"})
+            except httpx.HTTPError as exc:
+                raise GoogleError("provider_error") from exc
+            if response.status_code != 200:
+                raise _error_from_response(response)
+            return response.json()
+
+        return self._with_retry(call)  # type: ignore[return-value]
+
+    def _get_bytes(self, url: str, access_token: str, max_bytes: int, params: dict | None = None) -> bytes:
+        """File content stream karta hai; max_bytes se zyada ho to foran ruk kar GoogleError('too_large')."""
+
+        def call() -> bytes:
+            headers = {"Authorization": f"Bearer {access_token}"}
+            try:
+                with self._http.stream("GET", url, params=params, headers=headers) as response:
+                    if response.status_code != 200:
+                        response.read()
+                        raise _error_from_response(response)
+                    data = bytearray()
+                    for chunk in response.iter_bytes():
+                        data.extend(chunk)
+                        if len(data) > max_bytes:
+                            raise GoogleError("too_large")
+                    return bytes(data)
+            except httpx.HTTPError as exc:
+                raise GoogleError("provider_error") from exc
+
+        return self._with_retry(call)  # type: ignore[return-value]
 
     def fetch_profile(self, access_token: str) -> GoogleProfile:
         """Google account ki ID, email aur naam laata hai."""
@@ -245,6 +309,20 @@ class HttpGoogleClient:
     def list_announcements(self, access_token: str, course_id: str) -> list[dict]:
         """Course ke announcements (M-03 indexing ke liye)."""
         return self._list_all(f"courses/{course_id}/announcements", "announcements", access_token)
+
+    def get_drive_file(self, access_token: str, file_id: str) -> dict:
+        """FR-011: file ka version (modifiedTime/md5Checksum) bina download kiye maloom karta hai."""
+        params = {"fields": DRIVE_FILE_FIELDS, "supportsAllDrives": "true"}
+        return self._get(f"{DRIVE_API}/files/{file_id}", access_token, params)
+
+    def download_drive_file(self, access_token: str, file_id: str, max_bytes: int) -> bytes:
+        """FR-010: PDF/text jaisi asli files ka content (size limit ke saath)."""
+        params = {"alt": "media", "supportsAllDrives": "true"}
+        return self._get_bytes(f"{DRIVE_API}/files/{file_id}", access_token, max_bytes, params)
+
+    def export_drive_file(self, access_token: str, file_id: str, mime_type: str, max_bytes: int) -> bytes:
+        """FR-010: Google Docs/Slides ko text/plain mein export karta hai."""
+        return self._get_bytes(f"{DRIVE_API}/files/{file_id}/export", access_token, max_bytes, {"mimeType": mime_type})
 
 
 def get_google_client(request: Request) -> GoogleClient:
