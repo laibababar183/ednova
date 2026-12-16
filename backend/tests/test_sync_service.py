@@ -9,6 +9,7 @@ import pytest
 from bson import ObjectId
 from pymongo.database import Database
 
+from app.ai.extraction import DOCX, PPTX
 from app.core.config import Settings
 from app.core.db import utcnow
 from app.integrations.google_client import GoogleError, GoogleProfile, GoogleTokens
@@ -18,7 +19,7 @@ from app.services.account_deletion import DeletionContext
 from app.services.auth_service import new_user_document
 from app.services.google_service import save_connection
 from app.services.sync_service import run_sync_cycle, sync_user_courses
-from tests.fakes import FakeGoogleClient, FakeVectorStore, make_pdf
+from tests.fakes import FakeGoogleClient, FakeVectorStore, make_docx, make_pdf, make_pptx
 
 GCR = "gcr-se301"
 
@@ -318,6 +319,78 @@ def test_temporary_drive_metadata_error_is_a_failure(db, settings, fake_google, 
     fake_google.drive_meta_errors["f-doc"] = GoogleError("provider_error", 503)
     [result] = sync(db, settings, fake_google, fake_store, world["user_id"])
     assert result.status == "failed" and result.failed == 1
+
+
+# ---------------------------------------------------------------- Word / PowerPoint (TBD-02 extension)
+
+
+def add_office_files(fg: FakeGoogleClient) -> None:
+    """Course mein ek .pptx, ek .docx, ek video aur ek inaccessible file wala material jorta hai."""
+    pptx = fg.add_drive_file("f-pptx", "Lecture 5.pptx", PPTX, make_pptx([("MVC Pattern", "Model View Controller")]))
+    docx = fg.add_drive_file("f-docx", "Lab 2.docx", DOCX, make_docx("Lab manual for observer pattern"))
+    video = fg.add_drive_file("f-vid", "recording.mp4", "video/mp4", b"\x00\x00")
+    gone = {"driveFile": {"driveFile": {"id": "f-gone", "title": "deleted file"}}}
+    fg.materials[GCR].append(material("m2", "Week 5", attachments=[pptx, docx, video, gone]))
+
+
+def test_word_and_powerpoint_files_are_indexed(db, settings, fake_google, fake_store, world) -> None:
+    """FR-010: .pptx aur .docx ka text chunks ban kar course namespace mein jata hai."""
+    add_office_files(fake_google)
+    [result] = sync(db, settings, fake_google, fake_store, world["user_id"])
+    assert result.status == "success"
+    texts = " ".join(fake_store.texts(world["namespace"]))
+    assert "Model View Controller" in texts and "Slide 1" in texts
+    assert "Lab manual for observer pattern" in texts
+    statuses = {d["title"]: d["status"] for d in db.documents.find({"course_id": world["course"]["_id"]})}
+    assert statuses["Lecture 5.pptx"] == "indexed"
+    assert statuses["Lab 2.docx"] == "indexed"
+    assert statuses["recording.mp4"] == "unsupported"
+
+
+def test_previously_unsupported_office_files_are_reindexed_once(
+    db, settings, fake_google, fake_store, world, monkeypatch
+) -> None:
+    """Pehle unsupported .pptx/.docx ab index hoti hain; baaki unchanged sources dobara process nahi (UT-05)."""
+    add_office_files(fake_google)
+    real_method = sync_service.extraction_method
+    monkeypatch.setattr(
+        sync_service, "extraction_method", lambda mime: None if mime in (DOCX, PPTX) else real_method(mime)
+    )
+    sync(db, settings, fake_google, fake_store, world["user_id"])  # purana code: office files unsupported
+    assert db.documents.count_documents({"reason": {"$in": [DOCX, PPTX]}, "status": "unsupported"}) == 2
+    monkeypatch.setattr(sync_service, "extraction_method", real_method)
+
+    downloads_before, embedded_before = len(fake_google.downloads), len(fake_store.embedded_texts)
+    [result] = sync(db, settings, fake_google, fake_store, world["user_id"])
+
+    assert result.status == "success"
+    assert result.indexed == 2
+    assert fake_google.downloads[downloads_before:] == ["f-pptx", "f-docx"]  # sirf office files dobara aayin
+    new_texts = " ".join(fake_store.embedded_texts[embedded_before:])
+    assert "Model View Controller" in new_texts and "observer pattern" in new_texts
+    assert "Layered architecture basics" not in new_texts  # PDF ko haath nahi laga
+    statuses = {
+        d["title"]: (d["status"], d["reason"]) for d in db.documents.find({"course_id": world["course"]["_id"]})
+    }
+    assert statuses["Lecture 5.pptx"] == ("indexed", None)
+    assert statuses["Lab 2.docx"] == ("indexed", None)
+    assert statuses["recording.mp4"] == ("unsupported", "video/mp4")
+    assert statuses["deleted file"] == ("unsupported", "no_access")
+
+    downloads_after = len(fake_google.downloads)
+    [again] = sync(db, settings, fake_google, fake_store, world["user_id"])
+    assert again.indexed == 0 and len(fake_google.downloads) == downloads_after  # ab dobara nahi (UT-05)
+
+
+def test_corrupt_powerpoint_is_unreadable_not_failed(db, settings, fake_google, fake_store, world) -> None:
+    """Kharab .pptx 'unreadable' hoti hai; course phir bhi success (BR-05 timestamp update)."""
+    bad = fake_google.add_drive_file("f-badppt", "broken.pptx", PPTX, b"PK\x03\x04 not really")
+    fake_google.materials[GCR].append(material("m3", "Broken", attachments=[bad]))
+    [result] = sync(db, settings, fake_google, fake_store, world["user_id"])
+    assert result.status == "success"
+    doc = db.documents.find_one({"title": "broken.pptx"})
+    assert doc["status"] == "unreadable" and doc["reason"] == "unreadable_pptx"
+    assert course_state(db, world["course"])["last_synced_at"] is not None
 
 
 # ---------------------------------------------------------------- isolation (BR-04, UT-04)

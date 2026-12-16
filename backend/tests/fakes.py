@@ -1,7 +1,12 @@
 """In-memory fake of the Google client so tests never call Google or need real keys."""
 
+import io
 from datetime import timedelta
 from urllib.parse import urlencode
+
+from docx import Document
+from pptx import Presentation
+from pptx.util import Inches
 
 from app.core.db import utcnow
 from app.integrations.google_client import CLASSROOM_SCOPES, GoogleError, GoogleProfile, GoogleTokens
@@ -169,6 +174,43 @@ def make_pdf(*pages: str) -> bytes:
     out += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
     out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n".encode()
     return bytes(out)
+
+
+def make_docx(*paragraphs: str, table: list[list[str]] | None = None) -> bytes:
+    """Test ke liye asli (chhoti) Word .docx file: paragraphs, aur chahein to aakhir mein ek table."""
+    document = Document()
+    for text in paragraphs:
+        document.add_paragraph(text)
+    if table:
+        grid = document.add_table(rows=len(table), cols=len(table[0]))
+        for r, row in enumerate(table):
+            for c, value in enumerate(row):
+                grid.cell(r, c).text = value
+    out = io.BytesIO()
+    document.save(out)
+    return out.getvalue()
+
+
+def make_pptx(
+    slides: list[tuple[str, str]], notes: dict[int, str] | None = None, table: list[list[str]] | None = None
+) -> bytes:
+    """Test ke liye asli .pptx: har (title, body) ek slide; notes {slide_index: text}; table pehli slide par."""
+    presentation = Presentation()
+    layout = presentation.slide_layouts[1]  # Title and Content
+    for index, (title, body) in enumerate(slides):
+        slide = presentation.slides.add_slide(layout)
+        slide.shapes.title.text = title
+        slide.placeholders[1].text = body
+        if notes and index in notes:
+            slide.notes_slide.notes_text_frame.text = notes[index]
+        if table and index == 0:
+            shape = slide.shapes.add_table(len(table), len(table[0]), Inches(1), Inches(4), Inches(6), Inches(1))
+            for r, row in enumerate(table):
+                for c, value in enumerate(row):
+                    shape.table.cell(r, c).text = value
+    out = io.BytesIO()
+    presentation.save(out)
+    return out.getvalue()
 
 
 class FakeVectorStore:
