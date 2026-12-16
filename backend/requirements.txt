@@ -29,3 +29,5 @@ pinecone==11.0.0
 # Knowledge-base sync (FR-010, FR-011)
 apscheduler==3.11.3
 pypdf==7.3.1
+python-docx==1.2.0
+python-pptx==1.0.2
