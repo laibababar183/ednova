@@ -269,9 +269,20 @@ def _index_source(run: _Run, source: SourceItem, stored: dict | None) -> None:
     run.result.indexed += 1
 
 
+def _became_supported(stored: dict) -> bool:
+    """Pehle file type ki wajah se unsupported tha (reason = MIME type) aur ab wo type index hota hai (DOCX/PPTX)."""
+    return stored.get("status") == DOC_UNSUPPORTED and extraction_method(stored.get("reason")) is not None
+
+
 def _should_process(source: SourceItem, stored: dict | None) -> bool:
-    """UT-05: version wahi aur pichli baar settle ho chuka ho to dobara process nahi."""
+    """UT-05: version wahi aur pichli baar settle ho chuka ho to dobara process nahi.
+
+    Exception: jo file type pehle unsupported tha aur ab support hota hai, wo ek dafa dobara process hota hai
+    (TBD-02 extension); baaki unchanged sources ko haath nahi lagta.
+    """
     if stored is None:
+        return True
+    if _became_supported(stored):
         return True
     return not (stored.get("status") in SETTLED_DOC_STATES and stored.get("version_hash") == source.version_hash)
 

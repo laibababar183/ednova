@@ -72,8 +72,9 @@ Decided:
   - Google calls retry 3 times with backoff on 429/5xx.
   - A failed item is retried next cycle. After 5 failures, it is retried at most once every 6 h.
 - TBD-02 file types:
-  - Indexed: item title/description, Google Docs, Google Slides, PDF and .txt/.md.
-  - Recorded as unsupported, not failed: everything else, including images, video, links, Forms, Sheets, DOCX/PPTX, files over 20 MB and scanned PDFs (there is no OCR).
+  - Indexed: item title/description, Google Docs, Google Slides, PDF, Word .docx, PowerPoint .pptx and .txt/.md. DOCX/PPTX were added later with user approval (python-docx, python-pptx).
+  - Recorded as unsupported, not failed: everything else, including images, video, links, Forms, Sheets, old .doc/.ppt, files over 20 MB and scanned PDFs (there is no OCR).
+  - When a new type becomes supported, `sync_service._should_process` re-processes only documents stored as unsupported with that MIME type as their reason. Unchanged sources are not touched.
 - TBD-03 chunking: 1000 characters with 150 overlap. Top-k and the relevance threshold are still open (M-01).
 - Manual "Sync now" (`POST /api/courses/{id}/sync`, 5-min cooldown) is an addition the user approved; it is not in the SRS.
 
