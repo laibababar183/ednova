@@ -39,6 +39,21 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_model: str = ""
 
+    # M-01 RAG chat + study tools (FR-006..FR-009, Algorithm 1, NFR-02)
+    # TBD-03 (decided): top-k = 6; relevance threshold 0.33, calibrated on real course data
+    # (English + Roman Urdu questions: in-course min 0.373, off-topic/wrong-course max 0.298)
+    rag_top_k: int = 6
+    study_top_k: int = 10  # quiz/notes ke liye topic par thora zyada context
+    rag_min_score: float = 0.33
+    llm_timeout_seconds: float = 30.0
+    llm_max_retries: int = 1  # Groq SDK retries 429/5xx/network once with backoff
+    llm_temperature: float = 0.2
+    llm_max_output_tokens: int = 1500
+    chat_history_turns: int = 6  # FR-007: pichle itne messages follow-up context mein jate hain
+    chat_rate_per_minute: int = 20  # API-06 429
+    study_rate_per_minute: int = 5  # API-08 429
+    summary_max_chunks: int = 40  # UC-07 2a: ek document ke summary mein zyada se zyada itne chunks
+
     whisper_api_key: str = ""
 
     # M-03 knowledge-base sync (FR-010..FR-012). Decided values for TBD-01/02/03 (see CLAUDE.md).

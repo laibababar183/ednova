@@ -14,6 +14,7 @@ logger = logging.getLogger("ednova")
 LOGIN_ATTEMPT_TTL_SECONDS = 15 * 60
 OAUTH_LOGIN_CODE_TTL_SECONDS = 2 * 60
 SYNC_RUN_TTL_SECONDS = 30 * 24 * 60 * 60
+RATE_LIMIT_TTL_SECONDS = 120
 
 
 def create_database(settings: Settings) -> Database:
@@ -38,6 +39,16 @@ def ensure_indexes(db: Database) -> None:
     db.sync_runs.create_index("course_id")
     db.sync_runs.create_index("started_at", expireAfterSeconds=SYNC_RUN_TTL_SECONDS)
     db.deletion_jobs.create_index("status")
+    # M-01 (SRS 4.4 ChatSession/ChatMessage): user + course scoped, chronological retrieval
+    db.chat_sessions.create_index([("user_id", ASCENDING), ("course_id", ASCENDING), ("updated_at", ASCENDING)])
+    db.chat_messages.create_index([("session_id", ASCENDING), ("created_at", ASCENDING)])
+    db.chat_messages.create_index([("user_id", ASCENDING), ("course_id", ASCENDING), ("created_at", ASCENDING)])
+    db.rate_limits.create_index("created_at", expireAfterSeconds=RATE_LIMIT_TTL_SECONDS)
+    # M-01 study tools (SRS 4.4 QuizAttempt; quizzes/notes are saved per user + course)
+    db.quizzes.create_index([("user_id", ASCENDING), ("course_id", ASCENDING), ("created_at", ASCENDING)])
+    db.quiz_attempts.create_index([("user_id", ASCENDING), ("course_id", ASCENDING), ("attempted_at", ASCENDING)])
+    db.quiz_attempts.create_index("quiz_id")
+    db.study_notes.create_index([("user_id", ASCENDING), ("course_id", ASCENDING), ("created_at", ASCENDING)])
 
 
 def try_ensure_indexes(db: Database) -> None:
