@@ -3,13 +3,14 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback } from "react";
 import GoogleResult from "@/components/GoogleResult";
+import { takeReturnTo } from "@/lib/returnTo";
 
-/** Query params parh kar GoogleResult dikhata hai; sign-in kamyab ho to dashboard. */
+/** Query params parh kar GoogleResult dikhata hai; sign-in kamyab ho to dashboard ya yaad rakha page (M-07). */
 function GoogleResultFromUrl() {
   const params = useSearchParams();
   const router = useRouter();
   const goToDashboard = useCallback(
-    () => router.replace("/dashboard"),
+    () => router.replace(takeReturnTo("/dashboard")),
     [router],
   );
   return <GoogleResult params={params} onSignedIn={goToDashboard} />;
