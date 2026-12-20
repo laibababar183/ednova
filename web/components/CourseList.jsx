@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 // Course ke sync status ke labels (FR-012, SRS Figure 4.6 states)
 const STATUS_LABELS = {
   pending: "Waiting for first sync",
@@ -64,6 +66,12 @@ export default function CourseList({
             onSync={onSync}
             notice={notices[course.id]}
           />
+          <Link
+            href={`/courses/${course.id}`}
+            aria-label={`Open ${course.name}`}
+          >
+            Open course: chat, quizzes and notes
+          </Link>
           {course.alternate_link && (
             <a href={course.alternate_link} target="_blank" rel="noreferrer">
               Open in Google Classroom

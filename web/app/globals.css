@@ -177,3 +177,124 @@ button:disabled {
   border-radius: 16px;
   padding: 24px;
 }
+
+/* M-01 course workspace: tabs, chat, quiz and notes */
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tab {
+  background: transparent;
+  color: var(--text);
+  border: none;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  padding: 8px 14px;
+}
+
+.tab.active {
+  border-bottom-color: var(--primary);
+  font-weight: 600;
+}
+
+.chat-layout {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 16px;
+}
+
+@media (max-width: 720px) {
+  .chat-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.plain-list,
+.message-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.message {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 14px;
+}
+
+.message.user {
+  background: var(--surface);
+}
+
+.message.insufficient {
+  border-style: dashed;
+}
+
+.message-role {
+  margin: 0;
+  font-size: 0.85em;
+  color: var(--muted);
+}
+
+.message-text,
+.note-content {
+  margin: 4px 0;
+  white-space: pre-wrap;
+}
+
+.sources ol {
+  padding-left: 18px;
+}
+
+.snippet {
+  margin: 2px 0 8px;
+  font-size: 0.9em;
+}
+
+.ai-label {
+  margin: 0;
+  font-size: 0.85em;
+  color: var(--muted);
+  border-left: 3px solid var(--primary);
+  padding-left: 8px;
+}
+
+.link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--primary);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.link-button.active {
+  font-weight: 600;
+}
+
+.ok {
+  color: var(--primary);
+}
+
+textarea,
+select,
+input[type="number"] {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.target-picker {
+  border: none;
+  padding: 0;
+  margin: 0;
+}
