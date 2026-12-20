@@ -14,6 +14,11 @@ import { mockFetch } from "./test-utils/fetchMock";
 
 const USER = { id: "u1", name: "Ali", email: "student1@example.com" };
 const AUTH = { access_token: "ednova-jwt", expires_in: 3600, user: USER };
+const SIGNED_IN_ROUTES = {
+  "GET /api/auth/me": { body: USER },
+  "GET /api/courses": { body: { courses: [] } },
+  "GET /api/settings": { body: { google: { status: "active" } } },
+};
 
 let chrome;
 beforeEach(() => {
@@ -45,22 +50,22 @@ describe("App popup (FR-027, UC-02 1a, FT-12)", () => {
 
   it("checks the saved session with the backend and shows the user", async () => {
     await saveSession(AUTH);
-    const { calls } = mockFetch({ "GET /api/auth/me": { body: USER } });
+    const { calls } = mockFetch(SIGNED_IN_ROUTES);
     render(<App openSignIn={vi.fn()} />);
     expect(
-      await screen.findByRole("heading", { name: "Hi, Ali" }),
+      await screen.findByRole("heading", { name: "My Courses" }),
     ).toBeTruthy();
     expect(screen.getByText("student1@example.com")).toBeTruthy();
     expect(calls[0].headers.Authorization).toBe("Bearer ednova-jwt");
   });
 
   it("updates when the background worker saves a session", async () => {
-    mockFetch({ "GET /api/auth/me": { body: USER } });
+    mockFetch(SIGNED_IN_ROUTES);
     render(<App openSignIn={vi.fn()} />);
     await screen.findByRole("button", { name: "Sign in with EDNOVA" });
     await act(() => saveSession(AUTH));
     expect(
-      await screen.findByRole("heading", { name: "Hi, Ali" }),
+      await screen.findByRole("heading", { name: "My Courses" }),
     ).toBeTruthy();
   });
 
@@ -94,6 +99,7 @@ describe("App popup (FR-027, UC-02 1a, FT-12)", () => {
     await saveSession(AUTH);
     let online = false;
     mockFetch({
+      ...SIGNED_IN_ROUTES,
       "GET /api/auth/me": () => (online ? { body: USER } : { throws: true }),
     });
     render(<App openSignIn={vi.fn()} />);
@@ -103,15 +109,15 @@ describe("App popup (FR-027, UC-02 1a, FT-12)", () => {
     online = true;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(
-      await screen.findByRole("heading", { name: "Hi, Ali" }),
+      await screen.findByRole("heading", { name: "My Courses" }),
     ).toBeTruthy();
   });
 
   it("signs out of the extension only", async () => {
     await saveSession(AUTH);
-    const { calls } = mockFetch({ "GET /api/auth/me": { body: USER } });
+    const { calls } = mockFetch(SIGNED_IN_ROUTES);
     render(<App openSignIn={vi.fn()} />);
-    await screen.findByRole("heading", { name: "Hi, Ali" });
+    await screen.findByRole("heading", { name: "My Courses" });
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(
       await screen.findByRole("button", { name: "Sign in with EDNOVA" }),
