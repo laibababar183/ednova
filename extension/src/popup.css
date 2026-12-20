@@ -66,27 +66,48 @@ body {
 
 .header {
   display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.header-top {
+  display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
+  gap: 12px;
+  min-height: 24px;
 }
 
 .brand {
   font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.04em;
   color: var(--primary);
 }
 
-.header-user {
+.header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
-.header-user .muted {
-  max-width: 190px;
+.header-actions button.link {
+  white-space: nowrap;
+  font-size: 13px;
+  padding: 2px 2px;
+}
+
+.header-sep {
+  color: var(--muted);
+}
+
+.header-email {
+  margin: 0;
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -416,10 +437,4 @@ input[type="number"] {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
