@@ -167,3 +167,29 @@ def test_import_uses_refreshed_token_when_expired(
     course_service.import_courses(db, settings, fake_google, user_id)
     assert fake_google.refresh_calls == 1
     assert fake_google.access_tokens_seen[-1].startswith("fake-access")
+
+
+def test_courses_report_indexed_material_count(
+    app_client: TestClient, db: Database, fake_google: FakeGoogleClient
+) -> None:
+    """FR-027 / Figure 4.17: har course ke sirf indexed materials gine jate hain (ginti backend karta hai, CON-04)."""
+    fake_google.courses = SAMPLE_COURSES[:2]
+    user = signup(app_client)
+    connect(app_client, user["headers"])
+    by_gcr = {c["gcr_course_id"]: c["_id"] for c in db.courses.find({})}
+    docs = [
+        (by_gcr["gcr-301"], "indexed"),
+        (by_gcr["gcr-301"], "indexed"),
+        (by_gcr["gcr-301"], "unsupported"),
+        (by_gcr["gcr-301"], "failed"),
+        (by_gcr["gcr-305"], "unsupported"),
+    ]
+    for n, (course_id, status) in enumerate(docs):
+        db.documents.insert_one({"course_id": course_id, "source_key": f"s{n}", "status": status})
+    other = signup(app_client, email="bob@example.com")
+    db.documents.insert_one({"course_id": ObjectId(), "source_key": "x", "status": "indexed", "user": other["id"]})
+
+    courses = app_client.get("/api/courses", headers=user["headers"]).json()["courses"]
+    assert {c["gcr_course_id"]: c["material_count"] for c in courses} == {"gcr-301": 2, "gcr-305": 0}
+    detail = app_client.get(f"/api/courses/{by_gcr['gcr-301']}", headers=user["headers"]).json()
+    assert detail["material_count"] == 2

@@ -66,6 +66,19 @@ def list_user_courses(db: Database, user_id: ObjectId, sync_status: str | None =
     return list(db.courses.find(query).sort("name", 1))
 
 
+def indexed_material_counts(db: Database, course_ids: list[ObjectId]) -> dict[ObjectId, int]:
+    """Har course ke indexed documents ki ginti, ek aggregation mein (FR-027 course list; CON-04: ginti backend par)."""
+    if not course_ids:
+        return {}
+    rows = db.documents.aggregate(
+        [
+            {"$match": {"course_id": {"$in": course_ids}, "status": "indexed"}},
+            {"$group": {"_id": "$course_id", "count": {"$sum": 1}}},
+        ]
+    )
+    return {row["_id"]: row["count"] for row in rows}
+
+
 def get_owned_course(db: Database, user_id: ObjectId, course_id: str) -> dict:
     """Course tabhi deta hai jab wo isi user ka ho (BRT-02, NFR-05, SEC-02); warna 404/403.
 

@@ -14,10 +14,13 @@ router = APIRouter(prefix="/api/courses", tags=["courses"])
 def list_courses(user: CurrentUser, db: DbDep, status: SyncStatus | None = None) -> CourseListResponse:
     """API-05: signed-in user ke enrolled courses aur unka sync status (website aur extension dono)."""
     courses = course_service.list_user_courses(db, user["_id"], status)
-    return CourseListResponse(courses=[course_out(c) for c in courses])
+    counts = course_service.indexed_material_counts(db, [c["_id"] for c in courses])
+    return CourseListResponse(courses=[course_out(c, counts.get(c["_id"], 0)) for c in courses])
 
 
 @router.get("/{course_id}")
 def get_course(course_id: str, user: CurrentUser, db: DbDep) -> CourseOut:
     """Ek course ki detail; sirf course ka maalik dekh sakta hai (BR-02, NFR-05)."""
-    return course_out(course_service.get_owned_course(db, user["_id"], course_id))
+    course = course_service.get_owned_course(db, user["_id"], course_id)
+    counts = course_service.indexed_material_counts(db, [course["_id"]])
+    return course_out(course, counts.get(course["_id"], 0))

@@ -20,6 +20,8 @@ class CourseOut(BaseModel):
     # FR-012: failure ko current status se alag pehchanne ke liye (sirf failed par)
     sync_error: str | None = None
     sync_error_message: str | None = None
+    # FR-027 / Figure 4.17: course ke kitne materials index ho chuke hain (chat/quiz inhi se jawab dete hain)
+    material_count: int = 0
 
 
 class CourseListResponse(BaseModel):
@@ -28,8 +30,8 @@ class CourseListResponse(BaseModel):
     courses: list[CourseOut]
 
 
-def course_out(course: dict) -> CourseOut:
-    """MongoDB course document ko CourseOut mein badalta hai."""
+def course_out(course: dict, material_count: int = 0) -> CourseOut:
+    """MongoDB course document ko CourseOut mein badalta hai (material_count backend ginta hai)."""
     status = course.get("sync_status", "pending")
     error = course.get("last_sync_error") if status == "failed" else None
     return CourseOut(
@@ -42,4 +44,5 @@ def course_out(course: dict) -> CourseOut:
         last_synced_at=course.get("last_synced_at"),
         sync_error=error,
         sync_error_message=sync_error_message(error),
+        material_count=material_count,
     )
