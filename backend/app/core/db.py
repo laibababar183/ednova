@@ -15,6 +15,7 @@ LOGIN_ATTEMPT_TTL_SECONDS = 15 * 60
 OAUTH_LOGIN_CODE_TTL_SECONDS = 2 * 60
 SYNC_RUN_TTL_SECONDS = 30 * 24 * 60 * 60
 RATE_LIMIT_TTL_SECONDS = 120
+EXTENSION_CODE_TTL_SECONDS = 2 * 60
 
 
 def create_database(settings: Settings) -> Database:
@@ -33,6 +34,10 @@ def ensure_indexes(db: Database) -> None:
     db.login_attempts.create_index("created_at", expireAfterSeconds=LOGIN_ATTEMPT_TTL_SECONDS)
     db.oauth_login_codes.create_index("code_hash", unique=True)
     db.oauth_login_codes.create_index("created_at", expireAfterSeconds=OAUTH_LOGIN_CODE_TTL_SECONDS)
+    # M-07: website -> extension sign-in codes (ek-baar, 2 minute)
+    db.extension_login_codes.create_index("code_hash", unique=True)
+    db.extension_login_codes.create_index("user_id")
+    db.extension_login_codes.create_index("created_at", expireAfterSeconds=EXTENSION_CODE_TTL_SECONDS)
     # M-03 (SRS 4.4 Document): source/version key par index taake incremental sync idempotent rahe
     db.documents.create_index([("course_id", ASCENDING), ("source_key", ASCENDING)], unique=True)
     db.documents.create_index("user_id")

@@ -18,6 +18,7 @@ class Settings(BaseSettings):
 
     jwt_secret: str = ""
     jwt_expires_minutes: int = 60
+    extension_code_rate_per_minute: int = 10  # M-07: website -> extension sign-in codes per user
     token_encryption_key: str = ""
 
     mongodb_uri: str = "mongodb://localhost:27017"
