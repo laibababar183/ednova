@@ -273,4 +273,89 @@ describe("App popup (FR-027, UC-02 1a, FT-12)", () => {
     ).toBeTruthy();
     document.documentElement.removeAttribute("data-theme");
   });
+
+  it("IT-03: popup -> course list -> course chat -> answer with sources, only for the selected course", async () => {
+    await saveSession(AUTH);
+    const { calls } = mockFetch({
+      ...SIGNED_IN_ROUTES,
+      "GET /api/courses": {
+        body: {
+          courses: [
+            {
+              id: "c1",
+              name: "Software Testing",
+              sync_status: "success",
+              material_count: 3,
+            },
+            {
+              id: "c2",
+              name: "Parallel and Distributed Computing",
+              sync_status: "success",
+              material_count: 8,
+            },
+          ],
+        },
+      },
+      "POST /api/courses/c2/chat": {
+        body: {
+          session_id: "s1",
+          status: "answered",
+          answer: "MPI processes ke beech messages bhejne ka standard hai [1].",
+          sources: [
+            {
+              index: 1,
+              title: "MPI_Distributed_Programming.pptx",
+              source_type: "material",
+              source_id: "m1",
+              link: "https://drive.example.com/m1",
+              snippet: "MPI",
+              score: 0.51,
+              cited: true,
+            },
+          ],
+          question_message_id: "q1",
+          answer_message_id: "a1",
+          sync_status: "success",
+          last_synced_at: null,
+        },
+      },
+    });
+    render(<App openSignIn={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /Parallel and Distributed Computing/,
+      }),
+    );
+    fireEvent.change(
+      await screen.findByRole("textbox", {
+        name: "Ask a question about this course",
+      }),
+      {
+        target: { value: "Mpi kia hota" },
+      },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+
+    expect(
+      await screen.findByText(
+        "MPI processes ke beech messages bhejne ka standard hai [1].",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: "MPI_Distributed_Programming.pptx" })
+        .getAttribute("href"),
+    ).toBe("https://drive.example.com/m1");
+    const chatCalls = calls.filter((c) => c.path.endsWith("/chat"));
+    expect(chatCalls.map((c) => c.path)).toEqual(["/api/courses/c2/chat"]);
+    expect(chatCalls[0].headers.Authorization).toBe("Bearer ednova-jwt");
+    // NFR-04/BR-01: extension storage mein sirf EDNOVA session aur chat ID; koi Google token nahi
+    expect(Object.keys(chrome.data).sort()).toEqual([
+      "ednova_chats",
+      SESSION_KEY,
+    ]);
+    expect(JSON.stringify(chrome.data)).not.toMatch(
+      /google|refresh_token|ya29\./i,
+    );
+  });
 });
