@@ -1,50 +1,122 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import App from "./App";
-import { checkBackendHealth } from "./health";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App, { openWebsiteSignIn } from "./App";
+import { EXPIRED_MESSAGE, NETWORK_MESSAGE } from "./api";
+import { SESSION_KEY, saveSession } from "./session";
+import { installFakeChrome } from "./test-utils/fakeChrome";
+import { mockFetch } from "./test-utils/fetchMock";
 
+const USER = { id: "u1", name: "Ali", email: "student1@example.com" };
+const AUTH = { access_token: "ednova-jwt", expires_in: 3600, user: USER };
+
+let chrome;
+beforeEach(() => {
+  chrome = installFakeChrome();
+});
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
 
-describe("checkBackendHealth", () => {
-  it("calls /health on the backend and returns its data", async () => {
-    const fetchImpl = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ status: "ok" }),
-    }));
-    const result = await checkBackendHealth(fetchImpl, "http://api");
-    expect(fetchImpl).toHaveBeenCalledWith("http://api/health");
-    expect(result).toEqual({ ok: true, data: { status: "ok" } });
+describe("App popup (FR-027, UC-02 1a, FT-12)", () => {
+  it("asks to sign in on the website when there is no session", async () => {
+    const { calls } = mockFetch({});
+    const openSignIn = vi.fn();
+    render(<App openSignIn={openSignIn} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Sign in with EDNOVA" }),
+    );
+    expect(openSignIn).toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
   });
 
-  it("returns ok:false instead of throwing on network failure", async () => {
-    const failing = async () => {
-      throw new TypeError("Failed to fetch");
-    };
-    expect(await checkBackendHealth(failing, "http://api")).toEqual({
-      ok: false,
+  it("opens the website's extension connect page in a new tab", () => {
+    openWebsiteSignIn();
+    expect(chrome.tabs.create).toHaveBeenCalledWith({
+      url: "http://localhost:3000/extension/connect",
     });
   });
-});
 
-describe("App popup", () => {
-  it("shows connected when the backend is up", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => ({ ok: true, json: async () => ({ status: "ok" }) })),
-    );
-    render(<App />);
-    expect(await screen.findByText("Backend connected.")).toBeTruthy();
+  it("checks the saved session with the backend and shows the user", async () => {
+    await saveSession(AUTH);
+    const { calls } = mockFetch({ "GET /api/auth/me": { body: USER } });
+    render(<App openSignIn={vi.fn()} />);
+    expect(
+      await screen.findByRole("heading", { name: "Hi, Ali" }),
+    ).toBeTruthy();
+    expect(screen.getByText("student1@example.com")).toBeTruthy();
+    expect(calls[0].headers.Authorization).toBe("Bearer ednova-jwt");
   });
 
-  it("shows an error when the backend is down (NFR-11)", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => ({ ok: false })),
+  it("updates when the background worker saves a session", async () => {
+    mockFetch({ "GET /api/auth/me": { body: USER } });
+    render(<App openSignIn={vi.fn()} />);
+    await screen.findByRole("button", { name: "Sign in with EDNOVA" });
+    await act(() => saveSession(AUTH));
+    expect(
+      await screen.findByRole("heading", { name: "Hi, Ali" }),
+    ).toBeTruthy();
+  });
+
+  it("returns to sign-in with a message when the backend rejects the session (FT-12)", async () => {
+    await saveSession(AUTH);
+    mockFetch({
+      "GET /api/auth/me": {
+        status: 401,
+        body: { error: "unauthorized", message: "x" },
+      },
+    });
+    render(<App openSignIn={vi.fn()} />);
+    expect(await screen.findByText(EXPIRED_MESSAGE)).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Sign in with EDNOVA" }),
+    ).toBeTruthy();
+    expect(chrome.data[SESSION_KEY]).toBeUndefined();
+  });
+
+  it("treats a locally expired session as signed out without calling the backend", async () => {
+    await saveSession(AUTH, Date.now() - 2 * 3600 * 1000);
+    const { calls } = mockFetch({});
+    render(<App openSignIn={vi.fn()} />);
+    expect(
+      await screen.findByRole("button", { name: "Sign in with EDNOVA" }),
+    ).toBeTruthy();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("lets the user retry after a network error (API errors are recoverable)", async () => {
+    await saveSession(AUTH);
+    let online = false;
+    mockFetch({
+      "GET /api/auth/me": () => (online ? { body: USER } : { throws: true }),
+    });
+    render(<App openSignIn={vi.fn()} />);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      NETWORK_MESSAGE,
     );
-    render(<App />);
-    expect(await screen.findByText("Backend is not reachable.")).toBeTruthy();
+    online = true;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(
+      await screen.findByRole("heading", { name: "Hi, Ali" }),
+    ).toBeTruthy();
+  });
+
+  it("signs out of the extension only", async () => {
+    await saveSession(AUTH);
+    const { calls } = mockFetch({ "GET /api/auth/me": { body: USER } });
+    render(<App openSignIn={vi.fn()} />);
+    await screen.findByRole("heading", { name: "Hi, Ali" });
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(
+      await screen.findByRole("button", { name: "Sign in with EDNOVA" }),
+    ).toBeTruthy();
+    expect(chrome.data[SESSION_KEY]).toBeUndefined();
+    expect(calls.every((c) => c.method === "GET")).toBe(true);
   });
 });
