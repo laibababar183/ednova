@@ -178,8 +178,8 @@ def test_partial_failure_is_reported_queued_and_locks_account(
 def test_register_data_step_adds_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
     """Baad ke modules register_data_step se apna cleanup jod saken."""
     monkeypatch.setattr(account_deletion, "DATA_STEPS", list(account_deletion.DATA_STEPS))
-    account_deletion.register_data_step(DeletionStep("chat_history", lambda ctx: None))
-    assert account_deletion.DATA_STEPS[-1].name == "chat_history"
+    account_deletion.register_data_step(DeletionStep("example_module_step", lambda ctx: None))
+    assert account_deletion.DATA_STEPS[-1].name == "example_module_step"
 
 
 def test_delete_account_works_without_google_keys(settings: Settings, db: Database) -> None:

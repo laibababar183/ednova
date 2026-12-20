@@ -10,9 +10,10 @@ from pymongo.database import Database
 from app.core.config import Settings
 from app.core.db import ensure_indexes
 from app.integrations.google_client import get_google_client, get_optional_google_client
+from app.integrations.llm import get_llm, get_optional_llm
 from app.integrations.vector_store import get_optional_vector_store, get_vector_store
 from app.main import create_app
-from tests.fakes import FakeGoogleClient, FakeVectorStore
+from tests.fakes import FakeGoogleClient, FakeLLM, FakeVectorStore
 
 TEST_JWT_SECRET = "test-jwt-secret-that-is-long-enough-for-hs256"
 
@@ -81,15 +82,23 @@ def fake_store() -> FakeVectorStore:
 
 
 @pytest.fixture
+def fake_llm() -> FakeLLM:
+    """Har test ke liye naya fake LLM (Groq ki jagah)."""
+    return FakeLLM()
+
+
+@pytest.fixture
 def app_client(
-    settings: Settings, db: Database, fake_google: FakeGoogleClient, fake_store: FakeVectorStore
+    settings: Settings, db: Database, fake_google: FakeGoogleClient, fake_store: FakeVectorStore, fake_llm: FakeLLM
 ) -> TestClient:
-    """Configured settings, mongomock DB, fake Google aur fake vector store wali app (redirects follow nahi karta)."""
+    """Configured settings, mongomock DB, fake Google, vector store aur LLM wali app (redirects follow nahi karta)."""
     app = create_app(settings, db=db)
     app.dependency_overrides[get_google_client] = lambda: fake_google
     app.dependency_overrides[get_optional_google_client] = lambda: fake_google
     app.dependency_overrides[get_vector_store] = lambda: fake_store
     app.dependency_overrides[get_optional_vector_store] = lambda: fake_store
+    app.dependency_overrides[get_llm] = lambda: fake_llm
+    app.dependency_overrides[get_optional_llm] = lambda: fake_llm
     return TestClient(app, follow_redirects=False)
 
 

@@ -36,6 +36,26 @@ class FakeIndex:
         self.upserts: list[tuple[str, list[dict]]] = []
         self.deletes: list[dict] = []
         self.delete_error: Exception | None = None
+        self.query_calls: list[dict] = []
+        self.query_error: Exception | None = None
+        self.fetch_calls: list[dict] = []
+        self.stored: dict[str, dict] = {}
+
+    def query(self, **kwargs) -> SimpleNamespace:
+        if self.query_error:
+            raise self.query_error
+        self.query_calls.append(kwargs)
+        return SimpleNamespace(
+            matches=[
+                SimpleNamespace(id="v1", score=0.82, metadata={"text": "MVC splits concerns", "title": "Week 3"}),
+                SimpleNamespace(id="v2", score=None, metadata=None),
+            ]
+        )
+
+    def fetch(self, ids: list[str], namespace: str) -> SimpleNamespace:
+        self.fetch_calls.append({"ids": list(ids), "namespace": namespace})
+        found = {i: SimpleNamespace(metadata=self.stored[i]) for i in ids if i in self.stored}
+        return SimpleNamespace(vectors=found)
 
     def upsert(self, vectors: list[dict], namespace: str) -> None:
         self.upserts.append((namespace, vectors))
@@ -173,3 +193,52 @@ def test_dependencies_cache_store_and_handle_missing_key() -> None:
     assert get_optional_vector_store(missing) is None
     with pytest.raises(ServiceNotConfigured):
         get_vector_store(missing)
+
+
+# ---------------------------------------------------------------- M-01 retrieval (FR-006, BR-04)
+
+
+def test_query_embedding_uses_query_input_type() -> None:
+    """Fig 4.3 step 10: sawal ki embedding input_type=query se (passages se alag)."""
+    pc = FakePinecone()
+    store = PineconeVectorStore(SETTINGS, client=pc)
+    assert store.embed_query("What is MVC?") == [0.1, 0.2]
+    call = pc.embed_calls[0]
+    assert call["inputs"] == ["What is MVC?"]
+    assert call["parameters"] == {"input_type": "query", "truncate": "END"}
+
+
+def test_query_searches_only_the_given_namespace() -> None:
+    """BR-04: search ka namespace wahi jo diya gaya; metadata ke saath top_k matches."""
+    pc = FakePinecone()
+    store = PineconeVectorStore(SETTINGS, client=pc)
+    matches = store.query(course_namespace("c1"), [0.1, 0.2], top_k=6)
+    assert pc.index.query_calls == [
+        {"namespace": "course_c1", "vector": [0.1, 0.2], "top_k": 6, "include_metadata": True}
+    ]
+    assert matches[0].id == "v1" and matches[0].score == 0.82
+    assert matches[0].metadata["title"] == "Week 3"
+    assert matches[1].score == 0.0 and matches[1].metadata == {}
+
+
+def test_fetch_keeps_order_skips_missing_and_batches() -> None:
+    """UC-07 2a: document ke chunks IDs ki tarteeb se; jo na mile wo chhod diya; 100-100 ke batches."""
+    pc = FakePinecone()
+    pc.index.stored = {f"id{i}": {"text": f"chunk {i}"} for i in range(150)}
+    store = PineconeVectorStore(SETTINGS, client=pc)
+    ids = [f"id{i}" for i in range(149, -1, -1)] + ["missing"]
+    result = store.fetch("course_c1", ids)
+    assert [m.id for m in result] == [f"id{i}" for i in range(149, -1, -1)]
+    assert [len(c["ids"]) for c in pc.index.fetch_calls] == [100, 51]
+    assert {c["namespace"] for c in pc.index.fetch_calls} == {"course_c1"}
+    assert store.fetch("course_c1", []) == []
+
+
+def test_query_errors_become_vector_store_errors() -> None:
+    """Search ka error VectorStoreError(kind) banta hai."""
+    pc = FakePinecone()
+    pc.index.query_error = RateLimitException("slow down")
+    store = PineconeVectorStore(SETTINGS, client=pc)
+    with pytest.raises(VectorStoreError) as info:
+        store.query("course_c1", [0.1], top_k=3)
+    assert info.value.kind == "rate_limited"

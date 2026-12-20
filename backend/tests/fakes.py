@@ -1,6 +1,7 @@
 """In-memory fake of the Google client so tests never call Google or need real keys."""
 
 import io
+import re
 from datetime import timedelta
 from urllib.parse import urlencode
 
@@ -10,7 +11,8 @@ from pptx.util import Inches
 
 from app.core.db import utcnow
 from app.integrations.google_client import CLASSROOM_SCOPES, GoogleError, GoogleProfile, GoogleTokens
-from app.integrations.vector_store import VectorRecord, VectorStoreError
+from app.integrations.llm import ChatTurn, LLMError
+from app.integrations.vector_store import VectorMatch, VectorRecord, VectorStoreError
 
 
 class FakeGoogleClient:
@@ -223,6 +225,9 @@ class FakeVectorStore:
         self.embed_error: VectorStoreError | None = None
         self.upsert_error: VectorStoreError | None = None
         self.delete_error: VectorStoreError | None = None
+        self.query_error: VectorStoreError | None = None
+        self.queries: list[tuple[str, str]] = []  # (namespace, sawal ka text)
+        self._query_texts: dict[tuple[float, ...], str] = {}
 
     def embed_passages(self, texts: list[str]) -> list[list[float]]:
         """Har text ka chhota deterministic vector; embed hue texts record hote hain (UT-05 check)."""
@@ -255,3 +260,81 @@ class FakeVectorStore:
     def texts(self, namespace: str) -> list[str]:
         """Namespace ke saare chunk texts (assertions ke liye)."""
         return [r.metadata.get("text", "") for r in self.namespaces.get(namespace, {}).values()]
+
+    def embed_query(self, text: str) -> list[float]:
+        """Sawal ka fake vector; vector se sawal ka text yaad rakha jata hai takay query() score kar sake."""
+        if self.embed_error:
+            raise self.embed_error
+        vector = [float(len(self._query_texts) + 1), float(len(text)), 7.0]
+        self._query_texts[tuple(vector)] = text
+        return vector
+
+    def query(self, namespace: str, vector: list[float], top_k: int) -> list[VectorMatch]:
+        """Sirf diye gaye namespace mein word-overlap score (sawal ke kitne words chunk mein hain, 0..1)."""
+        if self.query_error:
+            raise self.query_error
+        text = self._query_texts.get(tuple(vector), "")
+        self.queries.append((namespace, text))
+        words = {w for w in _words(text) if len(w) > 2}
+        matches = []
+        for record in self.namespaces.get(namespace, {}).values():
+            chunk_words = set(_words(record.metadata.get("text", "")))
+            score = len(words & chunk_words) / len(words) if words else 0.0
+            matches.append(VectorMatch(record.id, round(score, 4), dict(record.metadata)))
+        matches.sort(key=lambda m: (-m.score, m.id))
+        return matches[:top_k]
+
+    def fetch(self, namespace: str, ids: list[str]) -> list[VectorMatch]:
+        """IDs ke records (sirf usi namespace se), diye gaye order mein."""
+        if self.query_error:
+            raise self.query_error
+        space = self.namespaces.get(namespace, {})
+        return [VectorMatch(i, 0.0, dict(space[i].metadata)) for i in ids if i in space]
+
+    def add_chunks(self, namespace: str, chunks: list[tuple[str, str]], **metadata) -> None:
+        """Test ke liye seedha chunks daalta hai: [(source_title, text)], har chunk ka metadata bhi."""
+        space = self.namespaces.setdefault(namespace, {})
+        for title, text in chunks:
+            vector_id = f"v{len(space) + 1}"
+            meta = {"title": title, "text": text, "source_id": f"src-{title}", "source_key": f"material:{title}"}
+            space[vector_id] = VectorRecord(vector_id, [1.0], {**meta, **metadata})
+
+
+def _words(text: str) -> list[str]:
+    """Lowercase alphanumeric words (fake scoring ke liye)."""
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+class FakeLLM:
+    """LLMClient ki jagah: calls record karta hai; jawab/JSON/error test se set hote hain."""
+
+    def __init__(self) -> None:
+        """Default jawab ek fixed grounded text; koi error nahi."""
+        self.calls: list[dict] = []
+        self.replies: list[str] = []
+        self.json_replies: list[dict] = []
+        self.default_reply = "Grounded answer from course material [1]."
+        self.error: LLMError | None = None
+
+    def _record(self, kind: str, system: str, turns: list[ChatTurn], max_tokens: int | None) -> None:
+        """Call ka record (system prompt, turns) assertions ke liye."""
+        if self.error:
+            raise self.error
+        self.calls.append({"kind": kind, "system": system, "turns": list(turns), "max_tokens": max_tokens})
+
+    def complete(self, system: str, turns: list[ChatTurn], max_tokens: int | None = None) -> str:
+        """Agla set kiya hua jawab, warna default."""
+        self._record("text", system, turns, max_tokens)
+        return self.replies.pop(0) if self.replies else self.default_reply
+
+    def complete_json(self, system: str, turns: list[ChatTurn], max_tokens: int | None = None) -> dict:
+        """Agla set kiya hua JSON jawab; na ho to invalid_output."""
+        self._record("json", system, turns, max_tokens)
+        if not self.json_replies:
+            raise LLMError("invalid_output")
+        return self.json_replies.pop(0)
+
+    def prompt_text(self, index: int = -1) -> str:
+        """Kisi call ka poora prompt (system + turns) ek string mein."""
+        call = self.calls[index]
+        return call["system"] + "\n" + "\n".join(t.content for t in call["turns"])
