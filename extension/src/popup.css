@@ -1,5 +1,5 @@
-/* EDNOVA popup styles. Material Design 3 ke qareeb rang (SRS 3.6). Theme preference (FR-030) step 6 mein
-   <html data-theme="light|dark"> set karegi; na ho to system ka theme. */
+/* EDNOVA popup styles. Material Design 3 ke qareeb rang (SRS 3.6). Theme preference (FR-030):
+   <html data-theme="light|dark">; attribute na ho to system ka theme. */
 :root {
   --bg: #ffffff;
   --surface: #f4f6fa;
@@ -406,4 +406,20 @@ input[type="number"] {
   border-radius: 8px;
   background: var(--bg);
   color: var(--text);
+}
+
+.field {
+  gap: 4px;
+}
+
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }

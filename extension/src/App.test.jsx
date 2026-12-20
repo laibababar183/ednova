@@ -8,6 +8,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App, { openWebsiteSignIn } from "./App";
 import { EXPIRED_MESSAGE, NETWORK_MESSAGE } from "./api";
+import { PREFS_KEY, updatePrefs } from "./preferences";
 import { SESSION_KEY, saveSession } from "./session";
 import { installFakeChrome } from "./test-utils/fakeChrome";
 import { mockFetch } from "./test-utils/fetchMock";
@@ -195,5 +196,81 @@ describe("App popup (FR-027, UC-02 1a, FT-12)", () => {
     expect(
       screen.queryByRole("heading", { name: "Software Testing" }),
     ).toBeNull();
+  });
+
+  it("FR-030: opens the user's default course directly and applies the saved theme", async () => {
+    await saveSession(AUTH);
+    await updatePrefs({
+      theme: "dark",
+      defaultCourse: { userId: "u1", courseId: "c1" },
+    });
+    mockFetch({
+      ...SIGNED_IN_ROUTES,
+      "GET /api/courses/c1": {
+        body: { id: "c1", name: "Software Testing", sync_status: "success" },
+      },
+    });
+    render(<App openSignIn={vi.fn()} />);
+    expect(
+      await screen.findByRole("heading", { name: "Software Testing" }),
+    ).toBeTruthy();
+    await vi.waitFor(() =>
+      expect(document.documentElement.getAttribute("data-theme")).toBe("dark"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Back to courses" }));
+    expect(
+      await screen.findByRole("heading", { name: "My Courses" }),
+    ).toBeTruthy();
+    document.documentElement.removeAttribute("data-theme");
+  });
+
+  it("FR-030: forgets a default course that no longer exists", async () => {
+    await saveSession(AUTH);
+    await updatePrefs({ defaultCourse: { userId: "u1", courseId: "gone" } });
+    mockFetch({
+      ...SIGNED_IN_ROUTES,
+      "GET /api/courses/gone": {
+        status: 404,
+        body: { error: "course_not_found", message: "Course not found." },
+      },
+    });
+    render(<App openSignIn={vi.fn()} />);
+    expect(
+      await screen.findByRole("heading", { name: "My Courses" }),
+    ).toBeTruthy();
+    expect(chrome.data[PREFS_KEY].defaultCourse).toBeNull();
+  });
+
+  it("FR-030: ignores another user's default course", async () => {
+    await saveSession(AUTH);
+    await updatePrefs({ defaultCourse: { userId: "other", courseId: "c1" } });
+    const { calls } = mockFetch(SIGNED_IN_ROUTES);
+    render(<App openSignIn={vi.fn()} />);
+    expect(
+      await screen.findByRole("heading", { name: "My Courses" }),
+    ).toBeTruthy();
+    expect(calls.some((c) => c.path === "/api/courses/c1")).toBe(false);
+  });
+
+  it("FR-030: Settings changes the theme right away and returns home", async () => {
+    await saveSession(AUTH);
+    mockFetch(SIGNED_IN_ROUTES);
+    render(<App openSignIn={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    expect(
+      await screen.findByRole("heading", { name: "Settings" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
+    fireEvent.change(screen.getByRole("combobox", { name: "Theme" }), {
+      target: { value: "light" },
+    });
+    await vi.waitFor(() =>
+      expect(document.documentElement.getAttribute("data-theme")).toBe("light"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(
+      await screen.findByRole("heading", { name: "My Courses" }),
+    ).toBeTruthy();
+    document.documentElement.removeAttribute("data-theme");
   });
 });

@@ -4,14 +4,40 @@ import ErrorNotice from "./components/ErrorNotice";
 import Header from "./components/Header";
 import CourseView from "./components/CourseView";
 import Home from "./components/Home";
+import SettingsView from "./components/SettingsView";
 import SignedOut from "./components/SignedOut";
 import { WEB_URL } from "./config";
 import { SessionContext } from "./session-context";
+import {
+  PREFS_KEY,
+  applyTheme,
+  defaultCourseFor,
+  getPrefs,
+  updatePrefs,
+} from "./preferences";
 import { SESSION_KEY, clearSession, getSession } from "./session";
 
 /** Website ka extension sign-in page naye tab mein kholta hai (CON-03: sign in sirf website par). */
 export function openWebsiteSignIn() {
   globalThis.chrome.tabs.create({ url: `${WEB_URL}/extension/connect` });
+}
+
+/**
+ * FR-030: popup khulne par pehla screen. User ka default course ho to wahi course khulta hai; wo course ab na
+ * mile (404) to default hata diya jata hai; koi aur masla ho to course list (popup rukta nahi).
+ */
+export async function startView(user) {
+  const courseId = defaultCourseFor(await getPrefs(), user.id);
+  if (!courseId) return { name: "home" };
+  try {
+    return {
+      name: "course",
+      course: await apiRequest(`/api/courses/${encodeURIComponent(courseId)}`),
+    };
+  } catch (err) {
+    if (err.status === 404) await updatePrefs({ defaultCourse: null });
+    return { name: "home" };
+  }
 }
 
 /**
@@ -23,20 +49,21 @@ export function openWebsiteSignIn() {
  */
 export default function App({ openSignIn = openWebsiteSignIn }) {
   const [state, setState] = useState({ status: "loading" });
-  // Signed-in popup ke andar ka screen: course list, ya ek chuna hua course
-  const [openCourse, setOpenCourse] = useState(null);
+  // Signed-in popup ke andar ka screen: course list, ek chuna hua course, ya settings (FR-030)
+  const [view, setView] = useState({ name: "home" });
 
   /** Saved session aur backend par us ki jaanch. */
   const load = useCallback(async () => {
     const session = await getSession();
     if (!session) {
-      setOpenCourse(null);
+      setView({ name: "home" });
       setState((prev) => ({ status: "signed_out", notice: prev.notice }));
       return;
     }
     setState({ status: "loading" });
     try {
       const user = await apiRequest("/api/auth/me");
+      setView(await startView(user));
       setState({ status: "signed_in", user });
     } catch (err) {
       if (err.status === 401) {
@@ -47,12 +74,20 @@ export default function App({ openSignIn = openWebsiteSignIn }) {
     }
   }, []);
 
+  /** FR-030: theme popup khulte hi aur badalte hi lagta hai. */
+  useEffect(() => {
+    getPrefs().then((prefs) => applyTheme(prefs.theme));
+  }, []);
+
   useEffect(() => {
     load();
     const storageEvents = globalThis.chrome.storage.onChanged;
     /** Session badle (website se sign in / sign out) to popup dobara parhta hai. */
     function onChanged(changes, area) {
-      if (area === "local" && SESSION_KEY in changes) load();
+      if (area !== "local") return;
+      if (SESSION_KEY in changes) load();
+      if (PREFS_KEY in changes)
+        getPrefs().then((prefs) => applyTheme(prefs.theme));
     }
     storageEvents.addListener(onChanged);
     return () => storageEvents.removeListener(onChanged);
@@ -61,14 +96,14 @@ export default function App({ openSignIn = openWebsiteSignIn }) {
   /** Sign out: sirf extension ka session mitta hai (website ka session alag hai). */
   const signOut = useCallback(async () => {
     await clearSession();
-    setOpenCourse(null);
+    setView({ name: "home" });
     setState({ status: "signed_out" });
   }, []);
 
   /** Andar ke screens ke liye: 401 par sign-in screen; baaqi errors ka message wapas (screen khud dikhaye). */
   const handleError = useCallback((err) => {
     if (err.status === 401) {
-      setOpenCourse(null);
+      setView({ name: "home" });
       setState({ status: "signed_out", notice: EXPIRED_MESSAGE });
       return null;
     }
@@ -88,6 +123,11 @@ export default function App({ openSignIn = openWebsiteSignIn }) {
       <Header
         user={state.status === "signed_in" ? state.user : null}
         onSignOut={signOut}
+        onOpenSettings={
+          state.status === "signed_in" && view.name !== "settings"
+            ? () => setView({ name: "settings" })
+            : null
+        }
       />
       <main className="content">
         {state.status === "loading" && <p role="status">Loading…</p>}
@@ -104,13 +144,20 @@ export default function App({ openSignIn = openWebsiteSignIn }) {
         )}
         {state.status === "signed_in" && (
           <SessionContext.Provider value={context}>
-            {openCourse ? (
+            {view.name === "course" && (
               <CourseView
-                course={openCourse}
-                onBack={() => setOpenCourse(null)}
+                key={view.course.id}
+                course={view.course}
+                onBack={() => setView({ name: "home" })}
               />
-            ) : (
-              <Home onOpenCourse={setOpenCourse} />
+            )}
+            {view.name === "settings" && (
+              <SettingsView onBack={() => setView({ name: "home" })} />
+            )}
+            {view.name === "home" && (
+              <Home
+                onOpenCourse={(course) => setView({ name: "course", course })}
+              />
             )}
           </SessionContext.Provider>
         )}
