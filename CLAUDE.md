@@ -57,7 +57,13 @@ The project is being built from scratch. The "implemented UI" screenshots in SRS
 - **Knowledge base (M-03):**
   - Vectors live only in `course_namespace(course_id)`, one namespace per user-course record, with `course_id`/`source_id`/`version`/`text` metadata. Use the `VectorStore` interface (`app/integrations/vector_store.py`); never call Pinecone directly.
   - Sync status vocabulary is `pending | syncing | success | failed`, mapped to the Figure 4.6 states in `app/models/sync.py`. Only `sync_service._finish_course` may set `last_synced_at`, and only on full success (BR-05).
+- **LLM and study tools (M-01):**
+  - Call the LLM only through the `LLMClient` interface (`app/integrations/llm.py`, `GroqLLM`); inject it with `get_llm` / `get_optional_llm`. `LLMError(kind)` maps to 502 `ai_unavailable`; a missing key returns 503. Logs carry the error class and retrieval IDs, never prompt text (SEC-03).
+  - Prompts treat course excerpts as data, not instructions (SEC-03). `clean_output` strips `<think>` blocks and turns gpt-oss `【n†...】` citations into `[n]`.
+  - Chat and study tools check the threshold before any LLM call (BR-04). AI quizzes, notes and summaries carry `AI_LABEL` (BR-08). The quiz answer key stays server-side until an attempt is submitted; short answers are self-checked by the student (`/api/quiz-attempts/{id}/self-check`).
+  - Rate limits use `check_rate_limit(db, bucket, user_id, per_minute)` (`app/core/rate_limit.py`) and return 429.
 - **Backend tests:**
+  - LLM tests use `FakeLLM` (`replies`, `json_replies`, `error`) and the `fake_llm` fixture; `FakeVectorStore.add_chunks(...)` seeds searchable chunks.
   - Tests use mongomock (`make_db()`), `FakeGoogleClient` (with Classroom content and Drive files) and `FakeVectorStore` (`tests/fakes.py`), injected via `app.dependency_overrides`. Use the `app_client`, `fake_google`, `fake_store` and `signup()` helpers from `tests/conftest.py`. Build PDFs with `make_pdf()`. No real keys or network.
   - Test settings default to `sync_enabled=False`, so the scheduler never starts in tests.
   - Use `example.com` emails in tests: `email-validator` rejects the `.test` domain.
@@ -75,7 +81,15 @@ Decided:
   - Indexed: item title/description, Google Docs, Google Slides, PDF, Word .docx, PowerPoint .pptx and .txt/.md. DOCX/PPTX were added later with user approval (python-docx, python-pptx).
   - Recorded as unsupported, not failed: everything else, including images, video, links, Forms, Sheets, old .doc/.ppt, files over 20 MB and scanned PDFs (there is no OCR).
   - When a new type becomes supported, `sync_service._should_process` re-processes only documents stored as unsupported with that MIME type as their reason. Unchanged sources are not touched.
-- TBD-03 chunking: 1000 characters with 150 overlap. Top-k and the relevance threshold are still open (M-01).
+- TBD-03 RAG:
+  - Chunks are 1000 characters with 150 overlap. Top-k is 6.
+  - The relevance threshold is `RAG_MIN_SCORE=0.33`, the Pinecone cosine score of the best chunk. It was calibrated on the real indexed courses with 62 questions in English and Roman Urdu:
+    - in-course questions scored at least 0.373;
+    - off-topic and wrong-course questions scored at most 0.298;
+    - one in-course question written fully in Urdu words scored 0.275 and is missed.
+  - The insufficient-content reply therefore suggests using the course's English keywords.
+- M-01 follow-ups: retrieval searches the previous user question plus the new one, with no LLM call before the threshold check (BR-04). The last `CHAT_HISTORY_TURNS` messages go into the answer prompt.
+- LLM: Groq `openai/gpt-oss-120b` (`GROQ_MODEL`, chosen by the user after the live test). Notes/summary context is up to 40,000 characters per call (longer documents are map-reduced); quiz samples of long documents stay at 12,000.
 - Manual "Sync now" (`POST /api/courses/{id}/sync`, 5-min cooldown) is an addition the user approved; it is not in the SRS.
 
 Still undecided in the SRS: WebRTC signaling and STUN/TURN, the Whisper streaming/chunk strategy, the payment provider (Stripe or PayPal) and its plans, the engagement-score weights, the retention policy and hosting. Don't silently pick one. Propose a choice to the user, and once confirmed, record it here.
