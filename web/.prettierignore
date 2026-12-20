@@ -1,3 +1,5 @@
 .next
 node_modules
 package-lock.json
+# Copies of design/*.css (npm run tokens); edit the source in ../design instead
+app/design/

@@ -1,0 +1,157 @@
+/*
+ * EDNOVA design tokens: "Dark navy + teal" (user-approved direction; no Figma yet, SRS 3.6).
+ * Single source of truth for the website and the extension. Edit ONLY this file, then run
+ * `npm run tokens` in web/ or extension/ to copy it (tests fail if a copy drifts).
+ * Material Design 3 inspired (SRS 4.5). Text pairs meet WCAG AA 4.5:1 and input borders and
+ * focus rings meet 3:1 (NFR-12); design.test.js in each app checks the main pairs.
+ * Light is the default. Dark applies with <html data-theme="dark">, or with the system setting
+ * when no data-theme is set (data-theme="light" forces light).
+ */
+:root {
+  /* Fonts: Inter is bundled with the app (@fontsource-variable/inter); no remote fonts */
+  --font-sans:
+    "Inter Variable", Inter, "Segoe UI", Roboto, system-ui, -apple-system,
+    sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+
+  /* Type scale */
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 28px;
+  --leading: 1.5;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* Spacing (4px scale) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* Radius */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 18px;
+  --radius-pill: 999px;
+
+  /* Focus ring (NFR-12: visible focus states) */
+  --focus-width: 2px;
+  --focus-offset: 2px;
+
+  /* Motion */
+  --duration-fast: 120ms;
+  --easing: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Colors: light */
+  --color-bg: #f4f7fa;
+  --color-surface: #ffffff;
+  --color-surface-2: #eaf0f5;
+  --color-text: #0f1b2d;
+  --color-muted: #4d5b6e;
+  --color-border: #cdd6e1;
+  --color-border-strong: #7a889b;
+  --color-navy: #0f1f3d;
+  --color-on-navy: #ffffff;
+  --color-on-navy-muted: #b8c4d9;
+  --color-accent-on-navy: #5eead4;
+  --color-primary: #0f766e;
+  --color-primary-hover: #0b5f58;
+  --color-on-primary: #ffffff;
+  --color-primary-soft: #ddf3ef;
+  --color-on-primary-soft: #0b4f49;
+  --color-success: #0f766e;
+  --color-success-soft: #ddf3ef;
+  --color-warning: #b54708;
+  --color-warning-soft: #fef3e2;
+  --color-danger: #b42318;
+  --color-danger-soft: #feeceb;
+  --color-info: #2e5aac;
+  --color-focus: #0f766e;
+  --color-bubble-user: #0f1f3d;
+  --color-on-bubble-user: #ffffff;
+  --color-skeleton: #e1e8ef;
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px rgb(15 27 45 / 8%), 0 1px 3px rgb(15 27 45 / 6%);
+  --shadow-md: 0 4px 12px rgb(15 27 45 / 10%), 0 2px 4px rgb(15 27 45 / 6%);
+
+  color-scheme: light;
+}
+
+/* Dark colors (shared by data-theme="dark" and the system setting) */
+:root[data-theme="dark"] {
+  --color-bg: #0b1324;
+  --color-surface: #111c33;
+  --color-surface-2: #18253f;
+  --color-text: #e6ecf5;
+  --color-muted: #9dabc2;
+  --color-border: #2a3a58;
+  --color-border-strong: #6b7c99;
+  --color-navy: #0a1730;
+  --color-on-navy: #ffffff;
+  --color-on-navy-muted: #aebbd2;
+  --color-accent-on-navy: #2dd4bf;
+  --color-primary: #2dd4bf;
+  --color-primary-hover: #5ee6d3;
+  --color-on-primary: #042f2e;
+  --color-primary-soft: #123a3b;
+  --color-on-primary-soft: #99f0e3;
+  --color-success: #5edacb;
+  --color-success-soft: #123a3b;
+  --color-warning: #fec84b;
+  --color-warning-soft: #3a2a12;
+  --color-danger: #fda29b;
+  --color-danger-soft: #3b1a1d;
+  --color-info: #9db8ff;
+  --color-focus: #2dd4bf;
+  --color-bubble-user: #1d4f5a;
+  --color-on-bubble-user: #ffffff;
+  --color-skeleton: #1f2c47;
+  --shadow-sm: none;
+  --shadow-md: 0 4px 16px rgb(0 0 0 / 35%);
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-bg: #0b1324;
+    --color-surface: #111c33;
+    --color-surface-2: #18253f;
+    --color-text: #e6ecf5;
+    --color-muted: #9dabc2;
+    --color-border: #2a3a58;
+    --color-border-strong: #6b7c99;
+    --color-navy: #0a1730;
+    --color-on-navy: #ffffff;
+    --color-on-navy-muted: #aebbd2;
+    --color-accent-on-navy: #2dd4bf;
+    --color-primary: #2dd4bf;
+    --color-primary-hover: #5ee6d3;
+    --color-on-primary: #042f2e;
+    --color-primary-soft: #123a3b;
+    --color-on-primary-soft: #99f0e3;
+    --color-success: #5edacb;
+    --color-success-soft: #123a3b;
+    --color-warning: #fec84b;
+    --color-warning-soft: #3a2a12;
+    --color-danger: #fda29b;
+    --color-danger-soft: #3b1a1d;
+    --color-info: #9db8ff;
+    --color-focus: #2dd4bf;
+    --color-bubble-user: #1d4f5a;
+    --color-on-bubble-user: #ffffff;
+    --color-skeleton: #1f2c47;
+    --shadow-sm: none;
+    --shadow-md: 0 4px 16px rgb(0 0 0 / 35%);
+    color-scheme: dark;
+  }
+}

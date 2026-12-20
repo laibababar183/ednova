@@ -72,6 +72,14 @@ The project is being built from scratch. The "implemented UI" screenshots in SRS
   - Use `example.com` emails in tests: `email-validator` rejects the `.test` domain.
 - **Web components:** keep logic in `web/components/*`; pages are thin wrappers that pass navigation callbacks. Call the API only via `lib/api.js` (`apiRequest`, `ApiError`). The session JWT lives in localStorage (`lib/auth.js`). Web tests mock `fetch` with `test-utils/fetchMock.js`.
 
+## Design system (web and extension)
+- Direction chosen by the user: "Dark navy + teal", no Figma yet (SRS 3.6 says final colors/fonts follow an approved Figma; if one arrives, change only the tokens). Material Design 3 inspired (SRS 4.5).
+- Single source: `design/tokens.css` (colors light/dark, font, type scale, spacing, radius, shadows, focus, motion) and `design/ui.css` (shared components: buttons, inputs, cards, notices, chips, `.sync` status, `.loading`, tabs, chat bubbles, sources, `.ai-label`). The class vocabulary is listed at the top of `ui.css`.
+- Edit only `design/`, then run `npm run tokens` in `web/` and `extension/` to copy them to `web/app/design/` and `extension/src/design/` (prettier ignores the copies). The design test in each app (`lib/design.test.js`, `src/design.test.js`) fails if a copy drifts or a main color pair drops below WCAG AA (4.5:1 text, 3:1 borders/focus).
+- Every new screen in every module uses these tokens and classes: no raw hex colors, no new font, no remote fonts. App CSS (`web/app/globals.css`, `extension/src/popup.css`) holds layout only.
+- Font: Inter bundled via `@fontsource-variable/inter` (imported in `web/app/layout.jsx` and `extension/src/main.jsx`), falling back to the system stack. Never load Google Fonts or other remote assets.
+- Theme: light by default; dark via `<html data-theme="dark">` (extension preference) or the system setting when no `data-theme` is set.
+
 ## Decided vs TBD
 Decided:
 - Session: EDNOVA JWT (60 min) in localStorage (web) and chrome.storage.local (extension) (TBD-09). Google sign-in is part of M-02.
