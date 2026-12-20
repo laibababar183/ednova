@@ -24,9 +24,10 @@ export function installFakeChrome(initial = {}) {
           Object.assign(data, items);
           emit(Object.fromEntries(Object.keys(items).map((k) => [k, {}])));
         }),
-        remove: vi.fn(async (key) => {
-          delete data[key];
-          emit({ [key]: {} });
+        remove: vi.fn(async (keys) => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          for (const key of list) delete data[key];
+          emit(Object.fromEntries(list.map((k) => [k, {}])));
         }),
       },
       onChanged: {

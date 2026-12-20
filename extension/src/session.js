@@ -1,6 +1,8 @@
 // Extension ka EDNOVA session chrome.storage.local mein (TBD-09). Sirf EDNOVA JWT, expiry aur user ki safe
 // info rakhi jati hai; Google ka koi token kabhi nahi (BR-01, BRT-01).
 export const SESSION_KEY = "ednova_session";
+// Sign out par ye bhi mitta hai (chat conversation IDs, chatStore.js)
+const USER_DATA_KEYS = ["ednova_chats"];
 // Expiry se itna pehle session ko khatam samjho, takay beech mein request 401 na ho
 const EXPIRY_MARGIN_MS = 30 * 1000;
 
@@ -32,7 +34,7 @@ export async function getSession(now = Date.now()) {
   return session;
 }
 
-/** Sign out ya expired session par session mita deta hai (FT-12). */
+/** Sign out ya expired session par session aur user ka chhota data (chat IDs) mita deta hai (FT-12). */
 export async function clearSession() {
-  await storage().remove(SESSION_KEY);
+  await storage().remove([SESSION_KEY, ...USER_DATA_KEYS]);
 }
