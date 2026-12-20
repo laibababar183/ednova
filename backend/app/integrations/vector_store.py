@@ -1,4 +1,4 @@
-"""Embeddings + vector storage on Pinecone (FR-010, BR-04, SRS 2.3: Pinecone with per-course namespaces).
+"""Embeddings, vector storage and retrieval on Pinecone (FR-006, FR-010, BR-04, SRS 2.3: per-course namespaces).
 
 Decided: embeddings come from Pinecone Inference (`llama-text-embed-v2`, 1024 dims), so the same
 PINECONE_API_KEY covers both. Tests replace this with `FakeVectorStore` (tests/fakes.py).
@@ -21,6 +21,7 @@ logger = logging.getLogger("ednova")
 EMBED_BATCH_SIZE = 96
 UPSERT_BATCH_SIZE = 100
 DELETE_BATCH_SIZE = 1000
+FETCH_BATCH_SIZE = 100
 
 T = TypeVar("T")
 
@@ -42,8 +43,17 @@ class VectorRecord:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass
+class VectorMatch:
+    """Search ka ek nateeja: chunk ka id, similarity score (cosine) aur metadata."""
+
+    id: str
+    score: float
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
 class VectorStore(Protocol):
-    """Sync service ko yahi chahiye; asli (Pinecone) aur fake dono yahi methods dete hain."""
+    """Sync aur RAG ko yahi chahiye; asli (Pinecone) aur fake dono yahi methods dete hain."""
 
     def embed_passages(self, texts: list[str]) -> list[list[float]]:
         """Course content ke chunks ki embeddings (input_type=passage)."""
@@ -56,6 +66,15 @@ class VectorStore(Protocol):
 
     def delete_namespace(self, namespace: str) -> None:
         """Poora course namespace mitata hai (account/data deletion)."""
+
+    def embed_query(self, text: str) -> list[float]:
+        """Student ke sawal ki embedding (input_type=query)."""
+
+    def query(self, namespace: str, vector: list[float], top_k: int) -> list[VectorMatch]:
+        """BR-04: sirf diye gaye course namespace mein sab se milte julte top_k chunks."""
+
+    def fetch(self, namespace: str, ids: list[str]) -> list[VectorMatch]:
+        """Diye gaye IDs ke chunks (metadata ke saath) usi namespace se; score 0."""
 
 
 def course_namespace(course_id: str) -> str:
@@ -141,6 +160,41 @@ class PineconeVectorStore:
                 raise VectorStoreError("unavailable")
             vectors.extend(values)
         return vectors
+
+    def embed_query(self, text: str) -> list[float]:
+        """Algorithm 1 step 3 / Fig 4.3 step 10: sawal ki embedding (input_type=query)."""
+        result = self._call(
+            "embed query",
+            lambda: self._pc.inference.embed(
+                model=self._settings.embedding_model,
+                inputs=[text],
+                parameters={"input_type": "query", "truncate": "END"},
+            ),
+        )
+        if len(result.data) != 1:
+            raise VectorStoreError("unavailable")
+        return list(result.data[0].values)
+
+    def query(self, namespace: str, vector: list[float], top_k: int) -> list[VectorMatch]:
+        """Algorithm 1 step 3, BR-04: search sirf is course ke namespace mein (doosre course ka data yahan nahi)."""
+        index = self._get_index()
+        result = self._call(
+            "query",
+            lambda: index.query(namespace=namespace, vector=vector, top_k=top_k, include_metadata=True),
+        )
+        return [VectorMatch(str(m.id), float(m.score or 0.0), dict(m.metadata or {})) for m in (result.matches or [])]
+
+    def fetch(self, namespace: str, ids: list[str]) -> list[VectorMatch]:
+        """UC-07 2a: ek document ke chunks unke IDs se (sirf usi namespace se); jo ID na mile wo chhod diya jata hai."""
+        if not ids:
+            return []
+        index = self._get_index()
+        found: dict[str, VectorMatch] = {}
+        for batch in _batches(ids, FETCH_BATCH_SIZE):
+            result = self._call("fetch", lambda batch=batch: index.fetch(ids=batch, namespace=namespace))
+            for vector_id, vector in (result.vectors or {}).items():
+                found[str(vector_id)] = VectorMatch(str(vector_id), 0.0, dict(vector.metadata or {}))
+        return [found[i] for i in ids if i in found]
 
     def upsert(self, namespace: str, records: list[VectorRecord]) -> None:
         """Algorithm 2 step 5e: vectors metadata ke saath course namespace mein (100-100 ke batches)."""
