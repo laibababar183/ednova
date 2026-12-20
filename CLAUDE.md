@@ -28,7 +28,10 @@ The project is being built from scratch. The "implemented UI" screenshots in SRS
   - Tests build their settings with `make_settings(...)` from `tests/conftest.py` (`_env_file=None`), so they never read the real `.env`.
 - `web/`: Next.js 14 (App Router, JavaScript, `.jsx` for components), React 18, npm. The `@/` alias points to `web/`.
   - Commands: `npm run dev | build | lint | format | test`. Tests run on Vitest + jsdom + Testing Library.
-- `extension/`: React 18 + Vite, Chrome Manifest V3 (`public/manifest.json`), npm. Chromium only.
+- `extension/`: React 18 + Vite, Chrome Manifest V3, npm. Chromium only.
+  - There is no static manifest file: `src/manifest.js` (`buildManifest`) builds the manifest from `VITE_API_URL` / `VITE_WEB_URL`, and a Vite plugin writes it to `dist/manifest.json`.
+  - The build has two entries: the popup (`index.html`) and the background service worker (`background.js`).
+  - Extension tests use `installFakeChrome()` from `src/test-utils/fakeChrome.js`.
   - Commands: `npm run dev | build | lint | format | test`.
   - `npm run build` creates `dist/`. Load that folder in `chrome://extensions` with "Load unpacked".
 - Stay on these major versions: Next 14, React 18 and ESLint 8 (legacy `.eslintrc` config). Don't upgrade to newer majors without asking.
@@ -72,6 +75,13 @@ The project is being built from scratch. The "implemented UI" screenshots in SRS
 ## Decided vs TBD
 Decided:
 - Session: EDNOVA JWT (60 min) in localStorage (web) and chrome.storage.local (extension) (TBD-09). Google sign-in is part of M-02.
+- Extension sign-in (M-07), decided with the user: the extension has no login form.
+  - The popup opens the website page `/extension/connect`.
+  - The signed-in website calls `POST /api/auth/extension-code`, which creates a one-time code (2 min; stored as a hash in `extension_login_codes`, separate from the Google `oauth_login_codes`).
+  - The website sends the code to the extension with `chrome.runtime.sendMessage(NEXT_PUBLIC_EXTENSION_ID, ...)`. Only the website origin is allowed, both by `externally_connectable` and by a second check in the background worker.
+  - The background worker exchanges the code at `POST /api/auth/extension-token` for its own JWT.
+  - After login, the website returns to that page through `lib/returnTo.js` (allowlisted paths only).
+  - The extension does not need CORS: `host_permissions` covers the API.
 - Embeddings: Pinecone Inference `llama-text-embed-v2` (1024 dims). The same Pinecone key covers it; there is no separate embedding provider.
 - TBD-01 polling and retry:
   - Each course syncs every 30 min; a scheduler tick runs every 5 min.
