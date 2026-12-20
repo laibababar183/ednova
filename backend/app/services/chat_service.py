@@ -3,8 +3,12 @@
 Flow (matches SRS Figure 4.3, sequence diagram for UC-04):
 1. The route has already checked the session and course ownership (403 for another user's course).
 2. Empty question -> 400 without any retrieval or LLM call (UT-03).
-3. Search only this course's namespace (BR-04, UT-04). No chunk above the threshold -> the
-   "insufficient course content" answer, without calling the LLM.
+3. Search only this course's namespace (BR-04, UT-04) with the question (plus the previous one).
+3a. Algorithm 1 addition, approved by the user: if no chunk passes the threshold, one short LLM call
+    rewrites the question into an English search query (Roman Urdu / mixed questions), counted in the
+    chat rate limit. It is used only for one more search in the same namespace; it is never shown or saved.
+    Still nothing above the threshold, or the rewrite fails -> the "insufficient course content" answer,
+    without the answer LLM call (BR-04).
 4. Otherwise the LLM answers from the numbered excerpts; the turn is saved with its sources.
 Decided addition: the insufficient-content turn is also saved, so history stays complete (UC-04 postcondition).
 """
@@ -21,8 +25,9 @@ from app.ai import rag
 from app.core.config import Settings
 from app.core.db import utcnow
 from app.core.errors import AppError, ServiceNotConfigured
+from app.core.rate_limit import check_rate_limit
 from app.integrations.llm import ChatTurn, LLMClient, LLMError
-from app.integrations.vector_store import VectorStore, VectorStoreError, course_namespace
+from app.integrations.vector_store import VectorMatch, VectorStore, VectorStoreError, course_namespace
 from app.models.chat import (
     ANSWERED,
     INSUFFICIENT,
@@ -161,23 +166,9 @@ def ask_question(
     history = _history(db, session, settings.chat_history_turns)
     previous_question = next((m["content"] for m in reversed(history) if m["role"] == "user"), None)
     namespace = course_namespace(str(course["_id"]))
-    try:
-        vector = store.embed_query(rag.retrieval_query(text, previous_question))
-        matches = store.query(namespace, vector, settings.rag_top_k)  # BR-04: sirf is course ka namespace
-    except VectorStoreError as exc:
-        raise AppError(
-            502, "retrieval_unavailable", "Course search is not available right now. Please try again."
-        ) from exc
-
-    relevant = rag.relevant_matches(matches, settings.rag_min_score)
-    # SEC-03: retrieval IDs aur status log hote hain, sawal/prompt ka text nahi
-    logger.info(
-        "chat retrieval course=%s matches=%d relevant=%d ids=%s",
-        course["_id"],
-        len(matches),
-        len(relevant),
-        [m.id for m in relevant],
-    )
+    relevant = _search(store, settings, course, namespace, rag.retrieval_query(text, previous_question), "question")
+    if not relevant and llm is not None and settings.chat_query_rewrite:
+        relevant = _search_with_rewrite(db, settings, store, llm, user, course, namespace, text, previous_question)
     if not relevant:
         status, answer, sources = INSUFFICIENT, rag.INSUFFICIENT_ANSWER, []
     else:
@@ -205,6 +196,58 @@ def ask_question(
         sync_status=course.get("sync_status", "pending"),
         last_synced_at=course.get("last_synced_at"),
     )
+
+
+def _search(
+    store: VectorStore, settings: Settings, course: dict, namespace: str, query: str, stage: str
+) -> list[VectorMatch]:
+    """Algorithm 1 step 3-4: sirf is course ke namespace mein search, threshold paar karne wale chunks."""
+    try:
+        matches = store.query(namespace, store.embed_query(query), settings.rag_top_k)  # BR-04: sirf ye course
+    except VectorStoreError as exc:
+        raise AppError(
+            502, "retrieval_unavailable", "Course search is not available right now. Please try again."
+        ) from exc
+    relevant = rag.relevant_matches(matches, settings.rag_min_score)
+    # SEC-03: retrieval IDs aur status log hote hain, sawal/prompt/query ka text nahi
+    logger.info(
+        "chat retrieval stage=%s course=%s matches=%d relevant=%d ids=%s",
+        stage,
+        course["_id"],
+        len(matches),
+        len(relevant),
+        [m.id for m in relevant],
+    )
+    return relevant
+
+
+def _search_with_rewrite(
+    db: Database,
+    settings: Settings,
+    store: VectorStore,
+    llm: LLMClient,
+    user: dict,
+    course: dict,
+    namespace: str,
+    question: str,
+    previous_question: str | None,
+) -> list[VectorMatch]:
+    """Algorithm 1 addition (user approved): sawal ko English search query bana kar ek dafa dobara search.
+
+    Rewrite call chat rate limit mein ginti hoti hai (had se zyada -> 429). Rewrite fail/timeout ya khali ho
+    to [] (graceful insufficient). Query sirf search ke liye hai: na user ko dikhti hai na save hoti hai.
+    """
+    check_rate_limit(db, "chat", user["_id"], settings.chat_rate_per_minute)
+    system, turns = rag.rewrite_prompt(question, previous_question)
+    try:
+        query = rag.clean_search_query(llm.complete(system, turns, rag.REWRITE_MAX_TOKENS))
+    except LLMError as exc:
+        logger.warning("chat query rewrite failed course=%s kind=%s", course["_id"], exc.kind)
+        return []
+    if not query:
+        logger.warning("chat query rewrite empty course=%s", course["_id"])
+        return []
+    return _search(store, settings, course, namespace, query, "rewrite")
 
 
 def _message_out(doc: dict) -> ChatMessageOut:

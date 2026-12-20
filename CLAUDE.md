@@ -60,7 +60,7 @@ The project is being built from scratch. The "implemented UI" screenshots in SRS
 - **LLM and study tools (M-01):**
   - Call the LLM only through the `LLMClient` interface (`app/integrations/llm.py`, `GroqLLM`); inject it with `get_llm` / `get_optional_llm`. `LLMError(kind)` maps to 502 `ai_unavailable`; a missing key returns 503. Logs carry the error class and retrieval IDs, never prompt text (SEC-03).
   - Prompts treat course excerpts as data, not instructions (SEC-03). `clean_output` strips `<think>` blocks and turns gpt-oss `【n†...】` citations into `[n]`.
-  - Chat and study tools check the threshold before any LLM call (BR-04). AI quizzes, notes and summaries carry `AI_LABEL` (BR-08). The quiz answer key stays server-side until an attempt is submitted; short answers are self-checked by the student (`/api/quiz-attempts/{id}/self-check`).
+  - No answer LLM call happens unless a chunk passes the threshold (BR-04). The only LLM call allowed before that is chat's search-only query rewrite (see Decided). Study tools have no rewrite. AI quizzes, notes and summaries carry `AI_LABEL` (BR-08). The quiz answer key stays server-side until an attempt is submitted; short answers are self-checked by the student (`/api/quiz-attempts/{id}/self-check`).
   - Rate limits use `check_rate_limit(db, bucket, user_id, per_minute)` (`app/core/rate_limit.py`) and return 429.
 - **Backend tests:**
   - LLM tests use `FakeLLM` (`replies`, `json_replies`, `error`) and the `fake_llm` fixture; `FakeVectorStore.add_chunks(...)` seeds searchable chunks.
@@ -88,7 +88,16 @@ Decided:
     - off-topic and wrong-course questions scored at most 0.298;
     - one in-course question written fully in Urdu words scored 0.275 and is missed.
   - The insufficient-content reply therefore suggests using the course's English keywords.
-- M-01 follow-ups: retrieval searches the previous user question plus the new one, with no LLM call before the threshold check (BR-04). The last `CHAT_HISTORY_TURNS` messages go into the answer prompt.
+- M-01 follow-ups: the first search uses the previous user question plus the new one. The last `CHAT_HISTORY_TURNS` messages go into the answer prompt.
+- Algorithm 1 addition: chat query rewrite. The user approved it; it is not in the SRS. It handles Roman Urdu and mixed questions such as "Mpi kia hota" (first score 0.239).
+  1. Search with the original question. If a chunk scores at least 0.33, answer with no extra LLM call.
+  2. Otherwise one short LLM call (`rag.rewrite_prompt`) turns the question into an English search query. The question goes in delimiters as data (SEC-03). The prompt deliberately leaves out the course name, because with it the model added course topics to the query and 7 of 28 wrong questions passed. The rewrite counts in the chat rate limit.
+  3. Search the same namespace once with that query. Still below 0.33, or the rewrite fails, times out or comes back empty: return the insufficient reply with no answer call. The query is never shown or saved.
+  4. The answer prompt uses the original question and replies in its language (Roman Urdu in English letters).
+  - Setting: `CHAT_QUERY_REWRITE` (default true). The threshold stays 0.33.
+  - Re-check on real data:
+    - 34 Roman Urdu in-course questions: 33 passed (31 direct, 2 via rewrite). One miss is "Qarardad-e-Maqasid", which the model left untranslated.
+    - 28 wrong questions: 0 passed. The best score after rewrite was 0.284.
 - LLM: Groq `openai/gpt-oss-120b` (`GROQ_MODEL`, chosen by the user after the live test). Notes/summary context is up to 40,000 characters per call (longer documents are map-reduced); quiz samples of long documents stay at 12,000.
 - Manual "Sync now" (`POST /api/courses/{id}/sync`, 5-min cooldown) is an addition the user approved; it is not in the SRS.
 

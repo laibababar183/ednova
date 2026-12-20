@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     llm_max_output_tokens: int = 1500
     chat_history_turns: int = 6  # FR-007: pichle itne messages follow-up context mein jate hain
     chat_rate_per_minute: int = 20  # API-06 429
+    # Algorithm 1 addition (user approved): threshold se neeche ho to search-only English query rewrite
+    chat_query_rewrite: bool = True
     study_rate_per_minute: int = 5  # API-08 429
     summary_max_chunks: int = 40  # UC-07 2a: ek document ke summary mein zyada se zyada itne chunks
 
