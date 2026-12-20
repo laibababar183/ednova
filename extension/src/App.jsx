@@ -130,7 +130,11 @@ export default function App({ openSignIn = openWebsiteSignIn }) {
         }
       />
       <main className="content">
-        {state.status === "loading" && <p role="status">Loading…</p>}
+        {state.status === "loading" && (
+          <p className="loading" role="status">
+            Loading…
+          </p>
+        )}
         {state.status === "signed_out" && (
           <SignedOut notice={state.notice} onSignIn={openSignIn} />
         )}

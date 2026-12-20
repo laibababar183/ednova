@@ -1,59 +1,20 @@
-/* EDNOVA popup styles. Material Design 3 ke qareeb rang (SRS 3.6). Theme preference (FR-030):
-   <html data-theme="light|dark">; attribute na ho to system ka theme. */
-:root {
-  --bg: #ffffff;
-  --surface: #f4f6fa;
-  --text: #1b1f27;
-  --muted: #5b6472;
-  --primary: #3156d3;
-  --on-primary: #ffffff;
-  --danger: #b3261e;
-  --border: #d5dae3;
-  --focus: #1a73e8;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #121418;
-    --surface: #1d2028;
-    --text: #e6e8ee;
-    --muted: #a3abb9;
-    --primary: #8fa8ff;
-    --on-primary: #0d1530;
-    --danger: #f2b8b5;
-    --border: #343a46;
-    --focus: #8ab4f8;
-  }
-}
-
-:root[data-theme="dark"] {
-  --bg: #121418;
-  --surface: #1d2028;
-  --text: #e6e8ee;
-  --muted: #a3abb9;
-  --primary: #8fa8ff;
-  --on-primary: #0d1530;
-  --danger: #f2b8b5;
-  --border: #343a46;
-  --focus: #8ab4f8;
-}
-
-* {
-  box-sizing: border-box;
-}
+/*
+ * Popup layout (380px). Colors, fonts, spacing and shared components come from the design system
+ * (src/design/tokens.css and src/design/ui.css, copied from ../design by `npm run tokens`).
+ * Theme preference (FR-030): <html data-theme="light|dark">; no attribute = system theme.
+ * Only popup layout lives here; use tokens, never raw colors.
+ */
 
 body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family:
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    Roboto,
-    sans-serif;
-  font-size: 14px;
-  line-height: 1.45;
+  font-size: var(--text-md);
+}
+
+h1 {
+  font-size: var(--text-xl);
+}
+
+h2 {
+  font-size: var(--text-lg);
 }
 
 .popup {
@@ -62,351 +23,214 @@ body {
   max-height: 600px;
   display: flex;
   flex-direction: column;
+  background: var(--color-bg);
 }
 
+/* Header: navy band, brand and actions on one line, email on its own line */
 .header {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 10px 14px 8px;
-  border-bottom: 1px solid var(--border);
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  background: var(--color-navy);
+  color: var(--color-on-navy);
 }
 
 .header-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 24px;
+  gap: var(--space-3);
+  min-height: 28px;
 }
 
 .brand {
-  font-weight: 700;
-  font-size: 15px;
-  letter-spacing: 0.04em;
-  color: var(--primary);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.06em;
+  color: var(--color-on-navy);
+}
+
+.brand::before {
+  content: "E";
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-on-navy);
+  color: var(--color-navy);
+  font-size: var(--text-sm);
+  letter-spacing: 0;
 }
 
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   flex-shrink: 0;
   white-space: nowrap;
 }
 
 .header-actions button.link {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
   white-space: nowrap;
-  font-size: 13px;
-  padding: 2px 2px;
+  color: var(--color-on-navy);
+}
+
+.header-actions button.link:hover:not(:disabled) {
+  background: rgb(255 255 255 / 12%);
+  color: var(--color-accent-on-navy);
+}
+
+.header-actions button.link:focus-visible {
+  outline-color: var(--color-accent-on-navy);
 }
 
 .header-sep {
-  color: var(--muted);
+  color: var(--color-on-navy-muted);
 }
 
 .header-email {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.header .header-email.muted {
+  color: var(--color-on-navy-muted);
+}
+
 .content {
   flex: 1;
   overflow-y: auto;
-  padding: 14px;
+  padding: var(--space-4);
 }
 
-h1 {
-  font-size: 18px;
-  margin: 0;
+/* Smaller controls for the compact popup */
+button,
+.button {
+  min-height: 34px;
+  padding: 6px var(--space-3);
 }
 
-h2 {
-  font-size: 15px;
-  margin: 0;
+.card {
+  padding: var(--space-3);
 }
 
-p {
-  margin: 0;
-}
-
-.stack {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
+/* Signed out */
 .center {
-  text-align: center;
-  align-items: center;
-  padding-top: 40px;
+  padding-top: var(--space-6);
 }
 
-.muted {
-  color: var(--muted);
-}
-
-button {
-  font: inherit;
-  padding: 8px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--primary);
-  background: var(--primary);
-  color: var(--on-primary);
-  cursor: pointer;
-}
-
-button.secondary {
-  background: transparent;
-  color: var(--primary);
-}
-
-button.link {
-  border: none;
-  background: none;
-  padding: 0;
-  color: var(--primary);
-}
-
-button:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-button:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
-select:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-.notice {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-}
-
-.notice.error {
-  border-color: var(--danger);
-  color: var(--danger);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  align-items: flex-start;
-}
-
-.row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.spread {
-  justify-content: space-between;
-}
-
-input[type="search"],
-input[type="text"],
-textarea,
-select {
-  font: inherit;
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--text);
-}
-
+/* My Courses */
 .course-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
-.course-button {
+.course-button,
+button.course-button {
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  width: 100%;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-left: 4px solid var(--color-primary);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-weight: var(--weight-regular);
   text-align: left;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--text);
+  box-shadow: var(--shadow-sm);
 }
 
-button.course-button:hover {
-  border-color: var(--primary);
+button.course-button:hover:not(:disabled) {
+  background: var(--color-surface);
+  border-color: var(--color-primary);
+  border-left-color: var(--color-primary);
+  color: var(--color-text);
+  box-shadow: var(--shadow-md);
+}
+
+.course-button .muted {
+  font-size: var(--text-xs);
 }
 
 .course-name {
-  font-weight: 600;
-}
-
-.sync {
-  font-size: 13px;
-}
-
-.sync-failed,
-.error-text {
-  color: var(--danger);
-  font-size: 13px;
-}
-
-.sync-success {
-  color: var(--muted);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text);
 }
 
 .course-head {
-  gap: 4px;
+  gap: var(--space-1);
 }
 
-.message-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.course-head h1 {
+  font-size: var(--text-lg);
 }
 
+.course-head .muted {
+  font-size: var(--text-xs);
+}
+
+/* Course tabs: four equal tabs */
+.tabs {
+  margin: 0 calc(-1 * var(--space-1));
+}
+
+.tab,
+button.tab {
+  flex: 1;
+  min-height: 36px;
+  padding: var(--space-2) var(--space-1);
+  font-size: var(--text-sm);
+}
+
+/* Chat */
 .message {
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-}
-
-.message.user {
-  align-self: flex-end;
-  max-width: 85%;
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--on-primary);
-}
-
-.message.assistant {
-  background: var(--surface);
-}
-
-.message.insufficient {
-  border-style: dashed;
-}
-
-.message-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.sources {
-  margin-top: 6px;
-  font-size: 13px;
-}
-
-.sources ol {
-  margin: 4px 0 0;
-  padding-left: 18px;
-}
-
-.sources a {
-  color: var(--primary);
+  max-width: 92%;
+  padding: var(--space-2) var(--space-3);
 }
 
 .message-list .end {
   height: 0;
   border: 0;
   padding: 0;
+  box-shadow: none;
 }
 
-textarea {
-  resize: vertical;
+.chat form {
+  padding: var(--space-2);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
 }
 
-.tabs {
-  display: flex;
-  border-bottom: 1px solid var(--border);
+.chat form button[type="submit"] {
+  align-self: flex-end;
 }
 
-.tab {
-  flex: 1;
-  background: transparent;
-  color: var(--text);
-  border: none;
-  border-bottom: 3px solid transparent;
-  border-radius: 0;
-  padding: 8px 4px;
-}
-
-.tab.active {
-  border-bottom-color: var(--primary);
-  color: var(--primary);
-  font-weight: 600;
-}
-
-.card {
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-}
-
-.plain-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.plain-list > li + li {
-  margin-top: 8px;
-}
-
-.picker {
-  border: none;
-  margin: 0;
-  padding: 0;
-}
-
-.ai-label {
-  font-size: 12px;
-  color: var(--muted);
-  border-left: 3px solid var(--primary);
-  padding-left: 8px;
-}
-
+/* Notes, quiz, materials */
 .note-title {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   cursor: pointer;
 }
 
 .note-body {
-  margin-top: 8px;
-}
-
-.note-content {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.option {
-  display: block;
-}
-
-.score {
-  font-weight: 600;
-}
-
-.ok-text {
-  color: var(--primary);
+  margin-top: var(--space-2);
 }
 
 .material {
@@ -415,26 +239,20 @@ textarea {
   gap: 2px;
 }
 
+.material .muted {
+  font-size: var(--text-xs);
+}
+
 .material a {
-  color: var(--primary);
+  width: fit-content;
+  font-weight: var(--weight-semibold);
 }
 
-input[type="number"] {
-  font: inherit;
-  width: 70px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--text);
-}
-
+/* Settings */
 .field {
-  gap: 4px;
+  gap: var(--space-1);
 }
 
-.checkbox {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.quiz-question > p:first-child {
+  font-weight: var(--weight-semibold);
 }

@@ -122,7 +122,11 @@ export default function CourseList({
           Refresh
         </button>
       </div>
-      {state.status === "loading" && <p role="status">Loading courses…</p>}
+      {state.status === "loading" && (
+        <p className="loading" role="status">
+          Loading courses…
+        </p>
+      )}
       {state.status === "error" && (
         <ErrorNotice message={state.message} onRetry={load} />
       )}

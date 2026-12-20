@@ -131,7 +131,11 @@ export default function NotesTab({ course, documents }) {
         </div>
       )}
       <h2>Saved notes</h2>
-      {notes === null && !error && <p role="status">Loading notes…</p>}
+      {notes === null && !error && (
+        <p className="loading" role="status">
+          Loading notes…
+        </p>
+      )}
       {notes?.length === 0 && <p className="muted">No notes yet.</p>}
       {notes?.length > 0 && (
         <ul className="plain-list">

@@ -33,7 +33,7 @@ function QuizForm({ quiz, onSubmit, submitting }) {
     <form className="stack" onSubmit={submit}>
       <ol className="plain-list stack">
         {quiz.questions.map((q) => (
-          <li key={q.index} className="card stack">
+          <li key={q.index} className="card stack quiz-question">
             <p>
               {q.index + 1}. {q.question}
             </p>
@@ -365,7 +365,11 @@ export default function QuizTab({ course, documents }) {
         </div>
       )}
       <h2>Saved quizzes</h2>
-      {quizzes === null && !error && <p role="status">Loading quizzes…</p>}
+      {quizzes === null && !error && (
+        <p className="loading" role="status">
+          Loading quizzes…
+        </p>
+      )}
       {quizzes?.length === 0 && <p className="muted">No quizzes yet.</p>}
       {quizzes?.length > 0 && (
         <ul className="plain-list stack">

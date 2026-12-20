@@ -7,7 +7,12 @@ import ErrorNotice from "./ErrorNotice";
  */
 export default function MaterialsTab({ documents, error, onRetry }) {
   if (error) return <ErrorNotice message={error} onRetry={onRetry} />;
-  if (documents === null) return <p role="status">Loading materials…</p>;
+  if (documents === null)
+    return (
+      <p className="loading" role="status">
+        Loading materials…
+      </p>
+    );
   if (documents.length === 0) {
     return (
       <p className="muted">

@@ -42,7 +42,12 @@ export default function SettingsView({ onBack }) {
     setSaved(true);
   }
 
-  if (!prefs) return <p role="status">Loading settings…</p>;
+  if (!prefs)
+    return (
+      <p className="loading" role="status">
+        Loading settings…
+      </p>
+    );
   const defaultId = defaultCourseFor(prefs, user.id) ?? "";
   const defaultMissing =
     defaultId && courses && !courses.some((c) => c.id === defaultId);

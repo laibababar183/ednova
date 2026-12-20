@@ -141,7 +141,9 @@ export default function ChatPanel({ course }) {
         </button>
       </div>
       {loading ? (
-        <p role="status">Loading conversation…</p>
+        <p className="loading" role="status">
+          Loading conversation…
+        </p>
       ) : messages.length === 0 ? (
         <p className="muted">
           Ask a question about this course. Answers come only from this
