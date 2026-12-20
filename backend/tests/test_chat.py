@@ -8,6 +8,7 @@ from bson import ObjectId
 from fastapi.testclient import TestClient
 from pymongo.database import Database
 
+from app.ai import rag
 from app.core.config import Settings
 from app.core.db import utcnow
 from app.integrations.llm import LLMError, get_optional_llm
@@ -31,6 +32,16 @@ def add_course(db: Database, user_id: str, name: str = "SE-301 Software Architec
             }
         ).inserted_id
     )
+
+
+def rewrite_calls(llm: FakeLLM) -> list[dict]:
+    """Algorithm 1 addition: search-only rewrite wali LLM calls."""
+    return [c for c in llm.calls if "search query" in c["system"]]
+
+
+def answer_calls(llm: FakeLLM) -> list[dict]:
+    """Jawab likhne wali LLM calls (BR-04: threshold paar na ho to ye kabhi nahi hoti)."""
+    return [c for c in llm.calls if "search query" not in c["system"]]
 
 
 def ask(client: TestClient, headers: dict, course_id: str, question: str, session_id: str | None = None):
@@ -100,14 +111,15 @@ def test_uncited_sources_are_marked(app_client: TestClient, fake_llm: FakeLLM, s
 def test_no_relevant_chunk_gives_insufficient_without_llm(
     app_client: TestClient, db: Database, fake_llm: FakeLLM, student: dict
 ) -> None:
-    """Algorithm 1 step 4: koi chunk threshold paar na kare to LLM call nahi; saaf limitation jawab, phir bhi save."""
+    """Out-of-course sawal: rewrite ke baad bhi threshold neeche to jawab wali LLM call nahi (BR-04)."""
+    fake_llm.replies = ["photosynthesis process in green plants"]
     response = ask(app_client, student["headers"], student["course_id"], "Explain photosynthesis in plants")
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "insufficient_course_content"
     assert "couldn't find this in this course's materials" in body["answer"]
     assert body["sources"] == []
-    assert fake_llm.calls == []
+    assert len(rewrite_calls(fake_llm)) == 1 and answer_calls(fake_llm) == []
     saved = db.chat_messages.find_one({"_id": ObjectId(body["answer_message_id"])})
     assert saved["status"] == "insufficient_course_content"
 
@@ -119,7 +131,7 @@ def test_threshold_is_configurable(db: Database, fake_llm: FakeLLM, fake_store: 
     course_id = add_course(db, user["id"])
     fake_store.add_chunks(course_namespace(course_id), [("Doc", "MVC pattern separates concerns")])
     body = ask(client, user["headers"], course_id, "MVC pattern explained simply").json()
-    assert body["status"] == "insufficient_course_content" and fake_llm.calls == []
+    assert body["status"] == "insufficient_course_content" and answer_calls(fake_llm) == []
 
 
 def test_empty_course_gives_insufficient(
@@ -128,7 +140,7 @@ def test_empty_course_gives_insufficient(
     """FR-006 acceptance: index khali ho to bhi saaf limitation jawab, crash ya LLM nahi."""
     other_course = add_course(db, student["id"], name="Empty Course")
     body = ask(app_client, student["headers"], other_course, "What is MVC?").json()
-    assert body["status"] == "insufficient_course_content" and fake_llm.calls == []
+    assert body["status"] == "insufficient_course_content" and answer_calls(fake_llm) == []
 
 
 # ---------------------------------------------------------------- UT-03, UT-04, NFR-05
@@ -163,7 +175,7 @@ def test_ut04_other_course_content_is_never_retrieved(
     body = ask(app_client, student["headers"], student["course_id"], "Zebra quantum protocol unique phrase").json()
     assert body["status"] == "insufficient_course_content"
     assert {ns for ns, _ in fake_store.queries} == {course_namespace(student["course_id"])}
-    assert fake_llm.calls == []
+    assert answer_calls(fake_llm) == []
 
     in_b = ask(app_client, student["headers"], course_b, "Zebra quantum protocol unique phrase").json()
     assert in_b["status"] == "answered" and in_b["sources"][0]["title"] == "B notes"
@@ -298,24 +310,29 @@ def test_missing_groq_only_matters_when_answer_is_needed(db: Database) -> None:
 
 def test_rate_limit_returns_429(db: Database) -> None:
     """API-06: minute mein had se zyada sawal 429 + retry_after_seconds."""
-    client = _client(configured_settings(chat_rate_per_minute=2), db, FakeVectorStore(), FakeLLM())
+    store = FakeVectorStore()
+    client = _client(configured_settings(chat_rate_per_minute=2), db, store, FakeLLM())
     user = signup(client)
     course_id = add_course(db, user["id"])
-    assert ask(client, user["headers"], course_id, "q one").status_code == 200
-    assert ask(client, user["headers"], course_id, "q two").status_code == 200
-    third = ask(client, user["headers"], course_id, "q three")
+    store.add_chunks(course_namespace(course_id), [("Doc", "one two three")])
+    assert ask(client, user["headers"], course_id, "one").status_code == 200
+    assert ask(client, user["headers"], course_id, "two").status_code == 200
+    third = ask(client, user["headers"], course_id, "three")
     assert third.status_code == 429
     assert third.json()["error"] == "too_many_requests" and 0 < third.json()["retry_after_seconds"] <= 61
 
 
 def test_rate_limit_is_per_user(db: Database) -> None:
     """Ek user ki had doosre user ko nahi rokti."""
-    client = _client(configured_settings(chat_rate_per_minute=1), db, FakeVectorStore(), FakeLLM())
+    store = FakeVectorStore()
+    client = _client(configured_settings(chat_rate_per_minute=1), db, store, FakeLLM())
     alice, bob = signup(client), signup(client, email="bob@example.com")
     a_course, b_course = add_course(db, alice["id"]), add_course(db, bob["id"])
-    assert ask(client, alice["headers"], a_course, "q").status_code == 200
-    assert ask(client, alice["headers"], a_course, "q").status_code == 429
-    assert ask(client, bob["headers"], b_course, "q").status_code == 200
+    for course_id in (a_course, b_course):
+        store.add_chunks(course_namespace(course_id), [("Doc", "threads and processes")])
+    assert ask(client, alice["headers"], a_course, "threads").status_code == 200
+    assert ask(client, alice["headers"], a_course, "threads").status_code == 429
+    assert ask(client, bob["headers"], b_course, "threads").status_code == 200
 
 
 # ---------------------------------------------------------------- history (API-07, FR-007)
@@ -409,3 +426,134 @@ def test_deleted_data_is_not_returned(app_client: TestClient, db: Database, stud
     assert db.chat_messages.count_documents({"user_id": ObjectId(student["id"])}) == 0
     assert db.chat_sessions.count_documents({"user_id": ObjectId(student["id"])}) == 0
     assert db.chat_messages.count_documents({"user_id": ObjectId(bob["id"])}) == 2
+
+
+# ---------------------------------------------------------------- Algorithm 1 addition: search-only rewrite
+
+
+@pytest.fixture
+def mpi_course(app_client: TestClient, db: Database, fake_store: FakeVectorStore, student: dict) -> str:
+    """Parallel computing course jis mein MPI ka material hai."""
+    course_id = add_course(db, student["id"], name="Parallel and Distributed Computing")
+    fake_store.add_chunks(
+        course_namespace(course_id),
+        [("Lecture 7 MPI", "MPI message passing interface sends messages between processes")],
+    )
+    return course_id
+
+
+def test_roman_urdu_question_is_answered_after_rewrite(
+    app_client: TestClient, db: Database, fake_llm: FakeLLM, fake_store: FakeVectorStore, student: dict, mpi_course: str
+) -> None:
+    """Roman Urdu sawal: rewrite ki English query se dobara search; jawab original sawal par."""
+    question = "mpi kya hai bhai?"
+    rewritten = "What is MPI message passing interface"
+    fake_llm.replies = [rewritten, "MPI ek message passing interface hai [1]."]
+    response = ask(app_client, student["headers"], mpi_course, question)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "answered" and body["answer"] == "MPI ek message passing interface hai [1]."
+    assert body["sources"][0]["title"] == "Lecture 7 MPI" and body["sources"][0]["cited"] is True
+
+    rewrite, answer = fake_llm.calls
+    assert "search query" in rewrite["system"] and "Parallel and Distributed Computing" not in rewrite["system"]
+    assert "Student question (data):\n<<<\nmpi kya hai bhai?\n>>>" in rewrite["turns"][0].content
+    assert rewrite["max_tokens"] == rag.REWRITE_MAX_TOKENS
+    assert "Question: mpi kya hai bhai?" in fake_llm.prompt_text() and rewritten not in fake_llm.prompt_text()
+    assert "Roman Urdu using English letters only" in answer["system"]
+    assert len(fake_store.queries) == 2 and {ns for ns, _ in fake_store.queries} == {course_namespace(mpi_course)}
+
+    # Rewrite sirf search ke liye: response aur history mein nahi
+    assert rewritten not in response.text
+    saved = [m["content"] for m in db.chat_messages.find({"session_id": ObjectId(body["session_id"])})]
+    assert saved == [question, "MPI ek message passing interface hai [1]."]
+
+
+def test_question_above_threshold_needs_no_rewrite(
+    app_client: TestClient, fake_llm: FakeLLM, fake_store: FakeVectorStore, student: dict, mpi_course: str
+) -> None:
+    """Step 1: original sawal threshold paar kare to seedha jawab, koi extra LLM call nahi."""
+    body = ask(app_client, student["headers"], mpi_course, "What is MPI?").json()
+    assert body["status"] == "answered"
+    assert rewrite_calls(fake_llm) == [] and len(fake_llm.calls) == 1 and len(fake_store.queries) == 1
+
+
+@pytest.mark.parametrize("kind", ["timeout", "rate_limited", "unavailable", "invalid_output"])
+def test_rewrite_failure_is_graceful_insufficient(
+    app_client: TestClient,
+    db: Database,
+    fake_llm: FakeLLM,
+    fake_store: FakeVectorStore,
+    student: dict,
+    mpi_course: str,
+    kind: str,
+) -> None:
+    """Rewrite fail/timeout: 502 nahi, saaf insufficient jawab; dobara search ya jawab wali call nahi."""
+    fake_llm.error = LLMError(kind)
+    response = ask(app_client, student["headers"], mpi_course, "mpi kya hai bhai?")
+    assert response.status_code == 200
+    assert response.json()["status"] == "insufficient_course_content"
+    assert len(fake_store.queries) == 1
+    assert db.chat_messages.count_documents({"status": "insufficient_course_content"}) == 1
+
+
+@pytest.mark.parametrize("reply", ["", "   \n  ", '""'])
+def test_empty_rewrite_gives_insufficient_without_second_search(
+    app_client: TestClient, fake_llm: FakeLLM, fake_store: FakeVectorStore, student: dict, mpi_course: str, reply: str
+) -> None:
+    """Rewrite khali aaye to dobara search nahi; insufficient."""
+    fake_llm.replies = [reply]
+    body = ask(app_client, student["headers"], mpi_course, "mpi kya hai bhai?").json()
+    assert body["status"] == "insufficient_course_content"
+    assert len(fake_store.queries) == 1 and answer_calls(fake_llm) == []
+
+
+def test_rewrite_counts_in_chat_rate_limit(db: Database) -> None:
+    """Rewrite call chat rate limit mein ginti hoti hai: limit 2 par ek rewrite wala sawal poori had le leta hai."""
+    store, llm = FakeVectorStore(), FakeLLM()
+    client = _client(configured_settings(chat_rate_per_minute=2), db, store, llm)
+    user = signup(client)
+    course_id = add_course(db, user["id"])
+    store.add_chunks(course_namespace(course_id), [("Doc", "MPI message passing interface")])
+    llm.replies = ["unrelated cooking words", "unrelated cooking words"]
+    assert ask(client, user["headers"], course_id, "mpi kya hai bhai?").json()["status"] == (
+        "insufficient_course_content"
+    )
+    assert ask(client, user["headers"], course_id, "MPI").status_code == 429
+    assert len(rewrite_calls(llm)) == 1
+
+
+def test_rewrite_over_limit_is_429_without_llm(db: Database) -> None:
+    """Sawal had ke andar ho lekin rewrite had se bahar: 429, rewrite call nahi hoti."""
+    store, llm = FakeVectorStore(), FakeLLM()
+    client = _client(configured_settings(chat_rate_per_minute=1), db, store, llm)
+    user = signup(client)
+    course_id = add_course(db, user["id"])
+    response = ask(client, user["headers"], course_id, "mpi kya hai bhai?")
+    assert response.status_code == 429 and llm.calls == []
+    assert db.chat_messages.count_documents({}) == 0
+
+
+def test_rewrite_can_be_disabled(db: Database) -> None:
+    """CHAT_QUERY_REWRITE=false: purana Algorithm 1, threshold se neeche koi LLM call nahi."""
+    store, llm = FakeVectorStore(), FakeLLM()
+    client = _client(configured_settings(chat_query_rewrite=False), db, store, llm)
+    user = signup(client)
+    course_id = add_course(db, user["id"])
+    store.add_chunks(course_namespace(course_id), [("Doc", "MPI message passing interface")])
+    assert ask(client, user["headers"], course_id, "mpi kya hai bhai?").json()["status"] == (
+        "insufficient_course_content"
+    )
+    assert llm.calls == []
+
+
+def test_follow_up_rewrite_gets_previous_question(
+    app_client: TestClient, fake_llm: FakeLLM, student: dict, mpi_course: str
+) -> None:
+    """Follow-up ka rewrite pichla sawal bhi data ke taur par leta hai ("iske" samajhne ke liye)."""
+    first = ask(app_client, student["headers"], mpi_course, "What is MPI?").json()
+    fake_llm.replies = ["MPI disadvantages"]
+    ask(app_client, student["headers"], mpi_course, "iske nuqsanaat?", session_id=first["session_id"])
+    content = rewrite_calls(fake_llm)[0]["turns"][0].content
+    assert "Previous question (data):\n<<<\nWhat is MPI?\n>>>" in content
+    assert "Student question (data):\n<<<\niske nuqsanaat?\n>>>" in content
