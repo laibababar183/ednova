@@ -125,4 +125,75 @@ describe("App popup (FR-027, UC-02 1a, FT-12)", () => {
     expect(chrome.data[SESSION_KEY]).toBeUndefined();
     expect(calls.every((c) => c.method === "GET")).toBe(true);
   });
+
+  it("opens a course from the list and goes back", async () => {
+    await saveSession(AUTH);
+    mockFetch({
+      ...SIGNED_IN_ROUTES,
+      "GET /api/courses": {
+        body: {
+          courses: [
+            {
+              id: "c1",
+              name: "Software Testing",
+              sync_status: "success",
+              material_count: 3,
+            },
+          ],
+        },
+      },
+    });
+    render(<App openSignIn={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Software Testing/ }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Software Testing" }),
+    ).toBeTruthy();
+    expect(
+      await screen.findByRole("textbox", {
+        name: "Ask a question about this course",
+      }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back to courses" }));
+    expect(
+      await screen.findByRole("heading", { name: "My Courses" }),
+    ).toBeTruthy();
+  });
+
+  it("leaves the open course when the session expires during chat (FT-12)", async () => {
+    await saveSession(AUTH);
+    mockFetch({
+      ...SIGNED_IN_ROUTES,
+      "GET /api/courses": {
+        body: {
+          courses: [
+            {
+              id: "c1",
+              name: "Software Testing",
+              sync_status: "success",
+              material_count: 3,
+            },
+          ],
+        },
+      },
+      "POST /api/courses/c1/chat": {
+        status: 401,
+        body: { error: "unauthorized", message: "x" },
+      },
+    });
+    render(<App openSignIn={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Software Testing/ }),
+    );
+    const box = await screen.findByRole("textbox", {
+      name: "Ask a question about this course",
+    });
+    fireEvent.change(box, { target: { value: "What is testing?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    expect(await screen.findByText(EXPIRED_MESSAGE)).toBeTruthy();
+    expect(
+      screen.queryByRole("heading", { name: "Software Testing" }),
+    ).toBeNull();
+  });
 });

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { EXPIRED_MESSAGE, apiRequest } from "./api";
 import ErrorNotice from "./components/ErrorNotice";
 import Header from "./components/Header";
+import CourseView from "./components/CourseView";
 import Home from "./components/Home";
 import SignedOut from "./components/SignedOut";
 import { WEB_URL } from "./config";
@@ -22,11 +23,14 @@ export function openWebsiteSignIn() {
  */
 export default function App({ openSignIn = openWebsiteSignIn }) {
   const [state, setState] = useState({ status: "loading" });
+  // Signed-in popup ke andar ka screen: course list, ya ek chuna hua course
+  const [openCourse, setOpenCourse] = useState(null);
 
   /** Saved session aur backend par us ki jaanch. */
   const load = useCallback(async () => {
     const session = await getSession();
     if (!session) {
+      setOpenCourse(null);
       setState((prev) => ({ status: "signed_out", notice: prev.notice }));
       return;
     }
@@ -57,12 +61,14 @@ export default function App({ openSignIn = openWebsiteSignIn }) {
   /** Sign out: sirf extension ka session mitta hai (website ka session alag hai). */
   const signOut = useCallback(async () => {
     await clearSession();
+    setOpenCourse(null);
     setState({ status: "signed_out" });
   }, []);
 
   /** Andar ke screens ke liye: 401 par sign-in screen; baaqi errors ka message wapas (screen khud dikhaye). */
   const handleError = useCallback((err) => {
     if (err.status === 401) {
+      setOpenCourse(null);
       setState({ status: "signed_out", notice: EXPIRED_MESSAGE });
       return null;
     }
@@ -98,7 +104,14 @@ export default function App({ openSignIn = openWebsiteSignIn }) {
         )}
         {state.status === "signed_in" && (
           <SessionContext.Provider value={context}>
-            <Home />
+            {openCourse ? (
+              <CourseView
+                course={openCourse}
+                onBack={() => setOpenCourse(null)}
+              />
+            ) : (
+              <Home onOpenCourse={setOpenCourse} />
+            )}
           </SessionContext.Provider>
         )}
       </main>

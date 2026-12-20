@@ -246,3 +246,67 @@ button.course-button:hover {
 .sync-success {
   color: var(--muted);
 }
+
+.course-head {
+  gap: 4px;
+}
+
+.message-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.message {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+
+.message.user {
+  align-self: flex-end;
+  max-width: 85%;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.message.assistant {
+  background: var(--surface);
+}
+
+.message.insufficient {
+  border-style: dashed;
+}
+
+.message-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sources {
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.sources ol {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.sources a {
+  color: var(--primary);
+}
+
+.message-list .end {
+  height: 0;
+  border: 0;
+  padding: 0;
+}
+
+textarea {
+  resize: vertical;
+}
