@@ -82,6 +82,7 @@ Decided:
   - The background worker exchanges the code at `POST /api/auth/extension-token` for its own JWT.
   - After login, the website returns to that page through `lib/returnTo.js` (allowlisted paths only).
   - The extension does not need CORS: `host_permissions` covers the API.
+- Extension preferences (FR-030), decided with the user: stored only in `chrome.storage.local` (`ednova_prefs`, `src/preferences.js`). Theme and notification preference survive sign out; the default course is stored with its `userId` and applies only to that user. The notification preference is saved now, but the `notifications` permission is requested only in M-05 (meeting notes ready).
 - Embeddings: Pinecone Inference `llama-text-embed-v2` (1024 dims). The same Pinecone key covers it; there is no separate embedding provider.
 - TBD-01 polling and retry:
   - Each course syncs every 30 min; a scheduler tick runs every 5 min.
