@@ -15,7 +15,7 @@ Decided addition: the insufficient-content turn is also saved, so history stays 
 
 import logging
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from bson import ObjectId
 from bson.errors import InvalidId
@@ -23,7 +23,7 @@ from pymongo.database import Database
 
 from app.ai import rag
 from app.core.config import Settings
-from app.core.db import utcnow
+from app.core.db import as_utc, utcnow
 from app.core.errors import AppError, ServiceNotConfigured
 from app.core.rate_limit import check_rate_limit
 from app.integrations.llm import ChatTurn, LLMClient, LLMError
@@ -103,6 +103,20 @@ def _source_refs(groups: list[rag.SourceGroup], cited: set[int]) -> list[SourceR
     ]
 
 
+def _next_message_time(db: Database, user_id: ObjectId, course_id: ObjectId) -> datetime:
+    """Naye turn ka waqt: abhi, lekin is course ki history ke aakhri message ke baad (Mongo ms precision).
+
+    Do turns 1 ms ke andar save hon to bhi FR-007 history ki tarteeb sahi rehti hai.
+    """
+    now = utcnow()
+    latest = db.chat_messages.find_one({"user_id": user_id, "course_id": course_id}, sort=[("created_at", -1)])
+    if latest is not None:
+        last = as_utc(latest["created_at"])
+        if last >= now:
+            now = last + timedelta(milliseconds=1)
+    return now
+
+
 def _save_turn(
     db: Database,
     user_id: ObjectId,
@@ -114,7 +128,7 @@ def _save_turn(
     sources: list[SourceRef],
 ) -> tuple[ObjectId, ObjectId, ObjectId]:
     """Algorithm 1 step 8: sawal aur jawab user/course ki history mein; naya session ho to banta hai."""
-    now = utcnow()
+    now = _next_message_time(db, user_id, course_id)
     if session is None:
         title = question if len(question) <= SESSION_TITLE_CHARS else question[: SESSION_TITLE_CHARS - 1] + "…"
         session_id = db.chat_sessions.insert_one(

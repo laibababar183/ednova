@@ -557,3 +557,21 @@ def test_follow_up_rewrite_gets_previous_question(
     content = rewrite_calls(fake_llm)[0]["turns"][0].content
     assert "Previous question (data):\n<<<\nWhat is MPI?\n>>>" in content
     assert "Student question (data):\n<<<\niske nuqsanaat?\n>>>" in content
+
+
+def test_turns_saved_within_one_millisecond_keep_their_order(
+    app_client: TestClient, db: Database, fake_llm: FakeLLM, student: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-007: ghari na badle (ek hi ms) tab bhi history purane se naye; pehle ye test kabhi kabhi fail hota tha."""
+    from app.services import chat_service
+
+    frozen = utcnow()
+    monkeypatch.setattr(chat_service, "utcnow", lambda: frozen)
+    sid = ask(app_client, student["headers"], student["course_id"], "MVC question one").json()["session_id"]
+    ask(app_client, student["headers"], student["course_id"], "MVC question two", sid)
+    ask(app_client, student["headers"], student["course_id"], "MVC question three")
+    messages = history(app_client, student["headers"], student["course_id"]).json()["messages"]
+    assert [m["content"] for m in messages if m["session_id"] == sid][::2] == ["MVC question one", "MVC question two"]
+    assert [m["content"] for m in messages][::2] == ["MVC question one", "MVC question two", "MVC question three"]
+    times = [m["created_at"] for m in messages]
+    assert times == sorted(times) and len(set(times)) == len(times)
