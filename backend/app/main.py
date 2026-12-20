@@ -10,10 +10,12 @@ from pymongo.database import Database
 
 from app.api.routes.account import router as account_router
 from app.api.routes.auth import router as auth_router
+from app.api.routes.chat import router as chat_router
 from app.api.routes.courses import router as courses_router
 from app.api.routes.google import router as google_router
 from app.api.routes.health import router as health_router
 from app.api.routes.settings import router as settings_router
+from app.api.routes.study import router as study_router
 from app.api.routes.sync import router as sync_router
 from app.core.config import Settings, get_settings
 from app.core.db import create_database, try_ensure_indexes
@@ -67,6 +69,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     app.include_router(google_router)
     app.include_router(courses_router)
     app.include_router(sync_router)
+    app.include_router(chat_router)
+    app.include_router(study_router)
     app.include_router(settings_router)
     app.include_router(account_router)
     return app
