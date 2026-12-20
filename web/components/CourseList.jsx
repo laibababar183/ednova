@@ -18,7 +18,7 @@ function SyncInfo({ course, onSync, notice }) {
   const busy = course.sync_status === "syncing" || notice?.busy;
   return (
     <div className="stack">
-      <p>
+      <p className={`sync sync-${course.sync_status}`}>
         {STATUS_LABELS[course.sync_status] ?? course.sync_status}
         {course.last_synced_at &&
           ` · Last updated ${formatDate(course.last_synced_at)}`}
@@ -67,6 +67,7 @@ export default function CourseList({
             notice={notices[course.id]}
           />
           <Link
+            className="course-open"
             href={`/courses/${course.id}`}
             aria-label={`Open ${course.name}`}
           >

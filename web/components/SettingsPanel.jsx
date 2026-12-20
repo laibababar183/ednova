@@ -109,14 +109,19 @@ export default function SettingsPanel({ onSignedOut }) {
     );
   }
   if (loadError) return <p role="alert">{loadError}</p>;
-  if (!settings) return <p role="status">Loading settings…</p>;
+  if (!settings)
+    return (
+      <p className="loading" role="status">
+        Loading settings…
+      </p>
+    );
 
   const google = settings.google;
   const dialog = pendingAction ? ACTIONS[pendingAction] : null;
 
   return (
     <div className="stack">
-      <header className="row spread">
+      <header className="row spread page-header">
         <h1>Settings</h1>
         <Link href="/dashboard">Back to dashboard</Link>
       </header>

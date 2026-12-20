@@ -21,7 +21,13 @@ export default function GoogleCallbackPage() {
   return (
     <main className="narrow stack">
       <h1>Google account</h1>
-      <Suspense fallback={<p role="status">Loading…</p>}>
+      <Suspense
+        fallback={
+          <p className="loading" role="status">
+            Loading…
+          </p>
+        }
+      >
         <GoogleResultFromUrl />
       </Suspense>
     </main>

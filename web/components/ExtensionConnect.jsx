@@ -97,7 +97,12 @@ export default function ExtensionConnect({
     }
   }
 
-  if (state.status === "loading") return <p role="status">Loading…</p>;
+  if (state.status === "loading")
+    return (
+      <p className="loading" role="status">
+        Loading…
+      </p>
+    );
   if (state.status === "signed_out") {
     return (
       <div className="stack">

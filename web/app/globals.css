@@ -1,300 +1,277 @@
-/* Minimal base styles; final design follows the approved Figma / Material Design 3 (SRS 3.6, 4.5). */
-:root {
-  --bg: #ffffff;
-  --surface: #f4f6fa;
-  --text: #1b1f27;
-  --muted: #5b6472;
-  --primary: #3156d3;
-  --on-primary: #ffffff;
-  --danger: #b3261e;
-  --border: #d5dae3;
-  --focus: #1a73e8;
+/*
+ * Website layout styles. Colors, fonts, spacing and shared components come from the design system
+ * (app/design/tokens.css and app/design/ui.css, copied from ../design by `npm run tokens`).
+ * Only page layout lives here; use tokens (var(--color-*), var(--space-*)), never raw colors.
+ */
+
+/* App bar */
+.app-bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  height: 56px;
+  padding: 0 var(--space-5);
+  background: var(--color-navy);
+  color: var(--color-on-navy);
+  box-shadow: var(--shadow-md);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #121418;
-    --surface: #1d2028;
-    --text: #e6e8ee;
-    --muted: #a3abb9;
-    --primary: #8fa8ff;
-    --on-primary: #0d1530;
-    --danger: #f2b8b5;
-    --border: #343a46;
-    --focus: #8ab4f8;
+.app-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-on-navy);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.06em;
+  text-decoration: none;
+}
+
+.app-brand:hover {
+  color: var(--color-accent-on-navy);
+}
+
+.app-brand:focus-visible {
+  outline-color: var(--color-accent-on-navy);
+}
+
+.app-logo {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  background: var(--color-accent-on-navy);
+  color: var(--color-navy);
+  font-size: var(--text-md);
+  letter-spacing: 0;
+}
+
+/* Pages */
+main.page {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-5) var(--space-7);
+}
+
+/* Sign in, register, landing, Google result, extension connect: one centered card */
+main.narrow {
+  max-width: 440px;
+  margin: var(--space-7) auto;
+  padding: var(--space-6);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+
+main.narrow h1 {
+  font-size: var(--text-xl);
+}
+
+main.narrow .button,
+main.narrow form button[type="submit"] {
+  width: 100%;
+}
+
+main.narrow .row .button {
+  width: auto;
+  flex: 1;
+}
+
+@media (max-width: 520px) {
+  main.narrow {
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
   }
 }
 
-* {
-  box-sizing: border-box;
+[role="alert"] {
+  color: var(--color-danger);
 }
 
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family:
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    Roboto,
-    sans-serif;
-  line-height: 1.5;
+/* Page header (dashboard, settings, course) */
+.page-header {
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
 }
 
-main.page {
-  max-width: 960px;
-  margin: 0 auto;
-  padding: 24px 16px;
+.page-header nav {
+  gap: var(--space-2);
 }
 
-main.narrow {
-  max-width: 420px;
-  margin: 0 auto;
-  padding: 48px 16px;
+.page-header nav a {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  font-weight: var(--weight-semibold);
+  text-decoration: none;
 }
 
-.stack {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+.page-header nav a:hover {
+  background: var(--color-primary-soft);
+  color: var(--color-on-primary-soft);
 }
 
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
+main.page > .stack {
+  gap: var(--space-5);
 }
 
-.spread {
-  justify-content: space-between;
-}
-
-.card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 16px;
-}
-
+/* Dashboard courses */
 .course-list {
   list-style: none;
   padding: 0;
   margin: 0;
   display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+}
+
+.course-list > li.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  border-top: 4px solid var(--color-primary);
+  transition:
+    box-shadow var(--duration-fast) var(--easing),
+    transform var(--duration-fast) var(--easing);
+}
+
+.course-list > li.card:hover {
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
 }
 
 .course-list h3 {
-  margin: 0 0 4px;
+  margin: 0;
 }
 
-.muted,
-.hint {
-  color: var(--muted);
+.course-list .stack {
+  gap: var(--space-2);
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.course-list .secondary {
+  align-self: flex-start;
 }
 
-input[type="text"],
-input[type="email"],
-input[type="password"],
-input:not([type]) {
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
+.course-open {
+  margin-top: auto;
+  font-weight: var(--weight-semibold);
 }
 
-input[aria-invalid="true"],
-.field-error {
-  border-color: var(--danger);
-  color: var(--danger);
-}
-
-button,
-.button {
-  display: inline-block;
-  padding: 10px 16px;
-  border: 1px solid var(--primary);
-  border-radius: 999px;
-  background: var(--primary);
-  color: var(--on-primary);
-  font: inherit;
-  text-align: center;
-  text-decoration: none;
-  cursor: pointer;
-}
-
-button.secondary,
-.button.secondary {
-  background: transparent;
-  color: var(--primary);
-}
-
-button.danger {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: var(--bg);
-}
-
-button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-}
-
-.alert,
-[role="alert"] {
-  color: var(--danger);
-}
-
+/* Confirm dialog */
 .dialog-backdrop {
   position: fixed;
   inset: 0;
+  z-index: 20;
   display: grid;
   place-items: center;
-  padding: 16px;
-  background: rgb(0 0 0 / 45%);
+  padding: var(--space-4);
+  background: rgb(4 10 24 / 55%);
 }
 
 .dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
   max-width: 440px;
   width: 100%;
-  background: var(--bg);
-  border-radius: 16px;
-  padding: 24px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  box-shadow: var(--shadow-md);
 }
 
-/* M-01 course workspace: tabs, chat, quiz and notes */
-.tabs {
-  display: flex;
-  gap: 4px;
-  border-bottom: 1px solid var(--border);
+/* Settings */
+.danger-zone {
+  border-color: var(--color-danger);
+  border-top: 4px solid var(--color-danger);
 }
 
-.tab {
-  background: transparent;
-  color: var(--text);
-  border: none;
-  border-bottom: 3px solid transparent;
-  border-radius: 0;
-  padding: 8px 14px;
+/* Course workspace */
+.course-title p {
+  margin-top: var(--space-1);
 }
 
-.tab.active {
-  border-bottom-color: var(--primary);
-  font-weight: 600;
+[role="tabpanel"] {
+  padding-top: var(--space-2);
 }
 
 .chat-layout {
   display: grid;
-  grid-template-columns: 220px 1fr;
-  gap: 16px;
+  grid-template-columns: 240px 1fr;
+  gap: var(--space-5);
+  align-items: start;
 }
 
-@media (max-width: 720px) {
+.chat-sessions {
+  position: sticky;
+  top: 72px;
+  padding: var(--space-3);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.chat-sessions .link-button {
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+
+.chat-main {
+  min-width: 0;
+}
+
+.chat-main form {
+  padding: var(--space-3);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.chat-main form .row {
+  justify-content: flex-end;
+}
+
+@media (max-width: 760px) {
   .chat-layout {
     grid-template-columns: 1fr;
   }
+
+  .chat-sessions {
+    position: static;
+  }
 }
 
-.plain-list,
-.message-list {
+/* Quiz and notes */
+.quiz-questions {
   list-style: none;
+  margin: 0;
   padding: 0;
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
-.message {
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 10px 14px;
+.note h4 {
+  font-size: var(--text-lg);
 }
 
-.message.user {
-  background: var(--surface);
+.study-form {
+  border-top: 4px solid var(--color-primary);
 }
 
-.message.insufficient {
-  border-style: dashed;
+.quiz-questions > li > p:first-child {
+  font-weight: var(--weight-semibold);
 }
 
-.message-role {
-  margin: 0;
-  font-size: 0.85em;
-  color: var(--muted);
-}
-
-.message-text,
-.note-content {
-  margin: 4px 0;
-  white-space: pre-wrap;
-}
-
-.sources ol {
-  padding-left: 18px;
-}
-
-.snippet {
-  margin: 2px 0 8px;
-  font-size: 0.9em;
-}
-
-.ai-label {
-  margin: 0;
-  font-size: 0.85em;
-  color: var(--muted);
-  border-left: 3px solid var(--primary);
-  padding-left: 8px;
-}
-
-.link-button {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--primary);
-  text-align: left;
-  cursor: pointer;
-  font: inherit;
-}
-
-.link-button.active {
-  font-weight: 600;
-}
-
-.ok {
-  color: var(--primary);
-}
-
-textarea,
-select,
-input[type="number"] {
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-}
-
-.target-picker {
-  border: none;
-  padding: 0;
-  margin: 0;
+/* Card actions keep their natural width (forms that submit stay full width) */
+.card.stack > button:not([type="submit"]) {
+  align-self: flex-start;
 }

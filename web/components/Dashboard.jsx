@@ -158,7 +158,11 @@ export default function Dashboard({
   }
 
   if (state.status === "loading")
-    return <p role="status">Loading your dashboard…</p>;
+    return (
+      <p className="loading" role="status">
+        Loading your dashboard…
+      </p>
+    );
   if (state.status === "error") {
     return (
       <div className="stack">
@@ -172,7 +176,7 @@ export default function Dashboard({
 
   return (
     <div className="stack">
-      <header className="row spread">
+      <header className="row spread page-header">
         <h1>Welcome, {state.user.name}</h1>
         <nav className="row">
           <Link href="/settings">Settings</Link>

@@ -87,7 +87,7 @@ export default function NotesPanel({ courseId, documents, onSignedOut }) {
 
   return (
     <div className="stack">
-      <form className="card stack" onSubmit={generate}>
+      <form className="card stack study-form" onSubmit={generate}>
         <h3>Create notes or a summary</h3>
         <div className="row" role="radiogroup" aria-label="Output type">
           {[

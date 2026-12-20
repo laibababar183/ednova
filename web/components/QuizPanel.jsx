@@ -46,7 +46,7 @@ function QuizForm({ quiz, onSubmit, submitting }) {
             <p>{q.question}</p>
             {q.type === "mcq" ? (
               q.options.map((option, i) => (
-                <label key={option}>
+                <label key={option} className="option">
                   <input
                     type="radio"
                     name={`q-${q.index}`}
@@ -276,7 +276,7 @@ export default function QuizPanel({ courseId, documents, onSignedOut }) {
 
   return (
     <div className="stack">
-      <form className="card stack" onSubmit={generate}>
+      <form className="card stack study-form" onSubmit={generate}>
         <h3>Generate a practice quiz</h3>
         <TargetPicker
           idPrefix="quiz"

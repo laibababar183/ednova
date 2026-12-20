@@ -49,7 +49,11 @@ export default function CourseWorkspace({ courseId, onSignedOut }) {
   }, [load]);
 
   if (state.status === "loading")
-    return <p className="muted">Loading course…</p>;
+    return (
+      <p className="loading" role="status">
+        Loading course…
+      </p>
+    );
   if (state.status === "error") {
     return (
       <div className="stack">
@@ -64,8 +68,8 @@ export default function CourseWorkspace({ courseId, onSignedOut }) {
   const { course, documents } = state;
   return (
     <div className="stack">
-      <div className="row spread">
-        <div>
+      <div className="row spread page-header">
+        <div className="course-title">
           <h1>{course.name}</h1>
           <p className="muted">
             {course.last_synced_at

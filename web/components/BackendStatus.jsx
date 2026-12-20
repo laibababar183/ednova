@@ -20,7 +20,12 @@ export default function BackendStatus() {
     };
   }, []);
 
-  if (state.status === "loading") return <p role="status">Checking backend…</p>;
+  if (state.status === "loading")
+    return (
+      <p className="loading" role="status">
+        Checking backend…
+      </p>
+    );
   if (state.status === "error") {
     return (
       <p role="status">
