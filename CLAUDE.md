@@ -119,8 +119,23 @@ Decided:
     - 28 wrong questions: 0 passed. The best score after rewrite was 0.284.
 - LLM: Groq `openai/gpt-oss-120b` (`GROQ_MODEL`, chosen by the user after the live test). Notes/summary context is up to 40,000 characters per call (longer documents are map-reduced); quiz samples of long documents stay at 12,000.
 - Manual "Sync now" (`POST /api/courses/{id}/sync`, 5-min cooldown) is an addition the user approved; it is not in the SRS.
+- TBD-04 meetings (M-04), decided with the user:
+  - Signaling: a FastAPI WebSocket in the same backend (`/ws/meetings/{id}`). It checks the EDNOVA JWT and meeting membership on connect (NFR-05), and host actions (mute, remove, end) are enforced there (BR-06). No third-party signaling service.
+  - Topology: mesh peer-to-peer, at most 6 participants per meeting; the 7th gets a clear "meeting is full" error.
+  - ICE: Google public STUN plus a free TURN tier (e.g. Metered.ca). TURN settings live only in `backend/.env` (`TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`) and are served only to meeting members by `GET /api/meetings/{id}/ice-servers`; never hardcoded in a client. Without TURN, STUN only, and failed connections show a clear error.
+  - The meeting room is a website page (`/meetings/{link}`); the extension opens it. In-meeting chat uses WebRTC data channels (FR-016); the participant list and timer come from the server.
+  - Build a PoC first (two participants, audio/video over the WebSocket signaling, tested on two networks). Camera/mic need HTTPS off localhost, so the two-device test uses a temporary HTTPS tunnel: ask the user before starting any tunnel, never print `.env` values, and stop the tunnel right after the test. Build the full M-04 only after the PoC tests pass (user rule). The WebRTC integration test is IT-04.
+- M-04 must cover (user checklist; FR-013 to FR-017, UC-09/UC-10, API-10/11/12, Figure 4.14). Every item needs a test:
+  - FR-013 / API-10 `POST /api/courses/{id}/meetings`: an owned course gets a meeting with a unique, unguessable share link; the creator becomes host. If creation fails (error, 429), show an error with retry and never show a link.
+  - FR-014 / API-11 `GET /api/meetings/{id}`: a valid active link joins; an invalid link (404) and an ended link (410) show a clear, different message; a full room (6) shows "meeting is full". Joining needs an EDNOVA sign-in so the participant can be recorded.
+  - FR-015: camera on/off, mic mute/unmute, screen share/stop. Controls show the real media state. If permission is denied, explain why and join with chat and listen-only audio (UC-10 3a). Stopping a share (button or the browser's own "Stop sharing") stops the screen tracks and releases the stream.
+  - FR-016: live participant list and session timer from the server; in-meeting chat over WebRTC data channels, visible to current participants; network/connection errors are shown (signaling drop, peer connection failed).
+  - FR-017 / API-12 `POST /api/meetings/{id}/end`: only the host can mute a participant, remove a participant or end the meeting, checked on the server (BR-06); non-hosts get 403. A removed user is disconnected and cannot rejoin with the same link. Ending closes the meeting for everyone and the link then returns 410.
+  - Removal must also tear down the mesh: the server tells every remaining participant, and each of them closes its RTCPeerConnection to the removed user and drops that user's tile and streams; the removed client closes all its peer connections and stops its local tracks. Tests: backend WebSocket test (others get the removal event, the removed socket is closed, a rejoin is refused) and a web unit test (the client closes that peer connection); the live IT-04 check confirms the tile disappears on every device.
+  - Participant record: save every user who joined, with join/leave times, on the meeting document (`participants`, plus `started_at`/`ended_at`). M-05 notes are shown only to these participants (FR-021, FR-022).
+  - Figure 4.14 differences to raise with the user, not build silently: the waiting-room toggle (scene 2), share via Gmail/Google Classroom (scene 3; Classroom sharing would need a write scope), the scene 5 caption saying the meeting runs inside the extension (decided: website room opened by the extension), and the EDNOVA AI tile (M-05, BR-07).
 
-Still undecided in the SRS: WebRTC signaling and STUN/TURN, the Whisper streaming/chunk strategy, the payment provider (Stripe or PayPal) and its plans, the engagement-score weights, the retention policy and hosting. Don't silently pick one. Propose a choice to the user, and once confirmed, record it here.
+Still undecided in the SRS: the Whisper streaming/chunk strategy, the payment provider (Stripe or PayPal) and its plans, the engagement-score weights, the retention policy and hosting. Don't silently pick one. Propose a choice to the user, and once confirmed, record it here.
 
 ## Build order
 Work in this order:
