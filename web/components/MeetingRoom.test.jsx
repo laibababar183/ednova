@@ -18,7 +18,13 @@ import {
 } from "@/test-utils/fakeRtc";
 import { mockFetch } from "@/test-utils/fetchMock";
 import { SCREEN_UNSUPPORTED } from "@/lib/meetingClient";
-import { findPresenter, gridClass, initialOf } from "./meeting/layout";
+import {
+  activeShares,
+  gridClass,
+  initialOf,
+  pickStage,
+  pinFor,
+} from "./meeting/layout";
 import MeetingRoom, { formatDuration, getLocalMedia } from "./MeetingRoom";
 
 const LINK = "Ab3_x-9QkLm2";
@@ -81,6 +87,7 @@ function renderRoom(options = {}) {
     // `getDisplayMedia: null` = device par screen sharing API nahi (mobile)
     getDisplayMedia:
       "getDisplayMedia" in options ? options.getDisplayMedia : vi.fn(),
+    setCaptureHandleConfig: options.setCaptureHandleConfig ?? null,
     createSocket: factories.createSocket,
     createPeerConnection: factories.createPeerConnection,
     createMediaStream: factories.createMediaStream,
@@ -398,46 +405,181 @@ describe("MeetingRoom in the meeting (FR-015, FR-016)", () => {
   );
 });
 
+const SHARE_CONSTRAINTS = {
+  video: true,
+  audio: false,
+  selfBrowserSurface: "include",
+  surfaceSwitching: "include",
+};
+
+/** Lobby se join karke "Share screen" dabata hai; display stream mein ek screen track. */
+async function joinAndShare({ handleOfShared, peers = [HOST] } = {}) {
+  const screenTrack = new FakeTrack("video", "screen");
+  if (handleOfShared !== undefined) {
+    screenTrack.getCaptureHandle = () =>
+      handleOfShared ? { handle: handleOfShared, origin: "" } : null;
+  }
+  const display = new FakeStream([screenTrack]);
+  const getDisplayMedia = vi.fn(async () => display);
+  const setCaptureHandleConfig = vi.fn();
+  const stream = cameraStream();
+  const rendered = renderRoom({
+    getDisplayMedia,
+    setCaptureHandleConfig,
+    getUserMedia: vi.fn(async () => stream),
+  });
+  const socket = await joinWith(rendered.created, peers);
+  await act(async () => {
+    fireEvent.click(btn("Share screen"));
+  });
+  return {
+    ...rendered,
+    socket,
+    screenTrack,
+    display,
+    stream,
+    getDisplayMedia,
+    setCaptureHandleConfig,
+  };
+}
+
+/** Host ki camera aur screen aati hai aur signaling se "screen on" (viewer ki halat). */
+async function hostPresents(created, socket, age = 0) {
+  await peerPresents(created, socket, 0, "p-host", "host", age);
+}
+
+/**
+ * Peer (pcs[index]) ki camera aur screen aati hai, phir signaling se "screen on". `age` = share kitni der
+ * se chal rahi (ms), takay tests mein tarteeb pakki ho.
+ */
+async function peerPresents(created, socket, index, peerId, prefix, age = 0) {
+  const pc = created.pcs[index];
+  await act(async () => {
+    pc.receiveTrack(
+      new FakeTrack("video", `${prefix}-cam`),
+      pc.transceivers[1],
+    );
+    pc.receiveTrack(
+      new FakeTrack("video", `${prefix}-screen`),
+      pc.transceivers[2],
+    );
+  });
+  await peerMedia(socket, peerId, {
+    mic: true,
+    camera: true,
+    screen: { on: true, mid: "2", age },
+  });
+}
+
+/** Stage par kis ki screen (label se). */
+const stageLabel = () =>
+  document.querySelector(".meet-stage-label")?.textContent || null;
+
+/** Column ki chhoti share tiles ke button labels. */
+const shareTiles = () =>
+  [...document.querySelectorAll("button.meet-share-tile")].map((b) =>
+    b.getAttribute("aria-label"),
+  );
+
 describe("MeetingRoom presenting (FR-015)", () => {
-  it("my own tile shows 'You're presenting' with a preview, and stopping restores the camera tile", async () => {
+  it("the presenter also gets the big stage, '(You, presenting)' and Stop presenting, with tiles in the column", async () => {
     mockFetch(routes());
-    const screenTrack = new FakeTrack("video", "screen");
-    const display = new FakeStream([screenTrack]);
-    const getDisplayMedia = vi.fn(async () => display);
-    const { created } = renderRoom({ getDisplayMedia });
-    const socket = await joinWith(created);
-    await act(async () => {
-      fireEvent.click(btn("Share screen"));
-    });
-    expect(getDisplayMedia).toHaveBeenCalledWith({ video: true, audio: false });
-    expect(screen.getByText("You're presenting")).toBeTruthy();
+    const { created, socket, screenTrack, display, getDisplayMedia } =
+      await joinAndShare();
+    expect(getDisplayMedia).toHaveBeenCalledWith(SHARE_CONSTRAINTS);
+    expect(stage().classList.contains("presenting")).toBe(true);
+    expect(screen.getByText("Sara (You, presenting)")).toBeTruthy();
+    expect(screen.queryByText(/is presenting/)).toBeNull();
     expect(
       screen.getByLabelText("Preview of your shared screen").srcObject,
     ).toBe(display);
-    expect(btn("Stop sharing").getAttribute("aria-pressed")).toBe("true");
-    // screen apne slot par; camera bhi jata rehta hai
+    // right column: apni camera tile (preview nahi) aur host
+    const strip = screen.getByLabelText("Participants video");
+    const tiles = strip.querySelectorAll("figure");
+    expect(tiles).toHaveLength(2);
+    expect(tiles[0].textContent).toBe("You");
+    expect(tiles[0].classList.contains("camera-off")).toBe(false);
+    expect(tiles[0].querySelector("video").className).toBe("meet-video");
+    // screen apne slot par, camera bhi jata rehta hai, sab ko "on"
     expect(created.pcs[0].transceivers[2].sender.track).toBe(screenTrack);
     expect(created.pcs[0].transceivers[1].sender.track.label).toBe("camera");
-    const started = socket.sent.filter((m) => m.data?.media).at(-1);
-    expect(started.data.media.screen).toEqual({ on: true, mid: "2" });
+    expect(
+      socket.sent.filter((m) => m.data?.media).at(-1).data.media.screen,
+    ).toMatchObject({ on: true, mid: "2" });
+    expect(btn("Stop sharing").getAttribute("aria-pressed")).toBe("true");
 
-    await act(async () => {
-      fireEvent.click(btn("Stop sharing"));
-    });
+    fireEvent.click(screen.getByRole("button", { name: "Stop presenting" }));
     expect(screenTrack.stopped).toBe(true);
-    expect(screen.queryByText("You're presenting")).toBeNull();
-    expect(btn("Share screen")).toBeTruthy();
+    expect(stage().classList.contains("grid-2")).toBe(true);
+    expect(screen.queryByText("Sara (You, presenting)")).toBeNull();
+    expect(btn("Share screen").getAttribute("aria-pressed")).toBe("false");
     expect(
       socket.sent.filter((m) => m.data?.media).at(-1).data.media.screen.on,
     ).toBe(false);
   });
 
-  it("puts another participant's shared screen on the big stage with camera tiles in a side strip", async () => {
+  it("the bottom-bar button and the browser's own Stop sharing both bring back the grid", async () => {
+    mockFetch(routes());
+    const first = await joinAndShare();
+    await act(async () => {
+      fireEvent.click(btn("Stop sharing"));
+    });
+    expect(first.screenTrack.stopped).toBe(true);
+    expect(stage().classList.contains("grid-2")).toBe(true);
+    cleanup();
+
+    mockFetch(routes());
+    const second = await joinAndShare();
+    expect(stage().classList.contains("presenting")).toBe(true);
+    await act(async () => second.screenTrack.endFromBrowser());
+    expect(stage().classList.contains("grid-2")).toBe(true);
+    expect(btn("Share screen")).toBeTruthy();
+  });
+
+  it("shows a 'You're presenting' card instead of a mirror preview when this same tab is shared", async () => {
+    mockFetch(routes());
+    // doosre tab ka share: is tab ka handle set hua, lekin track ka handle mukhtalif, to preview
+    const { setCaptureHandleConfig } = await joinAndShare({
+      handleOfShared: "another-tab",
+    });
+    const config = setCaptureHandleConfig.mock.calls[0][0];
+    expect(config.exposeOrigin).toBe(false);
+    expect(config.permittedOrigins).toEqual([window.location.origin]);
+    expect(config.handle).toBeTruthy();
+    expect(screen.getByLabelText("Preview of your shared screen")).toBeTruthy();
+    expect(screen.queryByText("You're presenting")).toBeNull();
+    cleanup();
+
+    // ab shared track wahi handle lauta raha hai jo is tab ne set kiya
+    mockFetch(routes());
+    const screenTrack = new FakeTrack("video", "screen");
+    const setConfig = vi.fn((c) => {
+      screenTrack.getCaptureHandle = () => ({ handle: c.handle, origin: "" });
+    });
+    const { created } = renderRoom({
+      getDisplayMedia: vi.fn(async () => new FakeStream([screenTrack])),
+      setCaptureHandleConfig: setConfig,
+    });
+    await joinWith(created);
+    await act(async () => {
+      fireEvent.click(btn("Share screen"));
+    });
+    expect(screen.getByText("You're presenting")).toBeTruthy();
+    expect(screen.getByText(/so the preview is hidden/)).toBeTruthy();
+    expect(screen.queryByLabelText("Preview of your shared screen")).toBeNull();
+    expect(screen.getByText("Sara (You, presenting)")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Stop presenting" }),
+    ).toBeTruthy();
+    // doosron ko screen phir bhi jati hai
+    expect(created.pcs[0].transceivers[2].sender.track).toBe(screenTrack);
+  });
+
+  it("viewers see '<name> is presenting' on the big stage, tiles in the right column, no Stop button", async () => {
     mockFetch(routes());
     const { created } = renderRoom();
     const socket = await joinWith(created, [HOST, OTHER]);
     const pc = created.pcs[0];
-    pc.receiveTrack(new FakeTrack("video", "host-cam"), pc.transceivers[1]);
     // sirf screen track aane se stage nahi badalta; signaling ka "on" chahiye
     await act(async () => {
       pc.receiveTrack(
@@ -447,13 +589,12 @@ describe("MeetingRoom presenting (FR-015)", () => {
     });
     expect(stage().classList.contains("presenting")).toBe(false);
 
-    await peerMedia(socket, "p-host", {
-      mic: true,
-      camera: true,
-      screen: { on: true, mid: "2" },
-    });
+    await hostPresents(created, socket);
     expect(stage().classList.contains("presenting")).toBe(true);
     expect(screen.getByText("Host Ali is presenting")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Stop presenting" }),
+    ).toBeNull();
     expect(
       screen.getByLabelText("Host Ali's shared screen").srcObject.getTracks()[0]
         .label,
@@ -466,25 +607,263 @@ describe("MeetingRoom presenting (FR-015)", () => {
       camera: true,
       screen: { on: false, mid: "2" },
     });
-    expect(stage().classList.contains("presenting")).toBe(false);
     expect(stage().classList.contains("grid-4")).toBe(true);
     expect(screen.queryByText("Host Ali is presenting")).toBeNull();
+  });
+
+  it("opening the chat panel while presenting keeps the stage and column, panel on the far right", async () => {
+    mockFetch(routes());
+    await joinAndShare();
+    fireEvent.click(btn("Chat"));
+    const shell = document.querySelector(".meet-shell");
+    expect(shell.classList.contains("with-panel")).toBe(true);
+    // DOM order: stage section pehle, phir panel, phir bar (CSS grid columns: stage | panel)
+    const kids = [...shell.children].map((el) => el.tagName.toLowerCase());
+    expect(kids).toEqual(["section", "aside", "footer"]);
+    expect(stage().classList.contains("presenting")).toBe(true);
+    expect(screen.getByLabelText("Participants video")).toBeTruthy();
+    expect(
+      screen.getByRole("complementary", { name: "In-call messages" }),
+    ).toBeTruthy();
   });
 
   it("goes back to the normal layout when the presenter leaves", async () => {
     mockFetch(routes());
     const { created } = renderRoom();
     const socket = await joinWith(created);
-    const pc = created.pcs[0];
-    await act(async () =>
-      pc.receiveTrack(new FakeTrack("video", "s"), pc.transceivers[2]),
-    );
-    await peerMedia(socket, "p-host", { screen: { on: true, mid: "2" } });
+    await hostPresents(created, socket);
     expect(stage().classList.contains("presenting")).toBe(true);
     await act(async () =>
       socket.receive({ type: "peer_left", peer_id: "p-host" }),
     );
     expect(stage().classList.contains("grid-1")).toBe(true);
+  });
+});
+
+describe("MeetingRoom several people sharing at once (FR-015)", () => {
+  it("two people share one after the other: the newest is on the stage, the first moves to the column with a name", async () => {
+    mockFetch(routes());
+    const { created } = renderRoom();
+    const socket = await joinWith(created, [HOST, OTHER]);
+    await hostPresents(created, socket, 5_000);
+    expect(stageLabel()).toBe("Host Ali is presenting");
+    expect(shareTiles()).toEqual([]);
+
+    await peerPresents(created, socket, 1, "p-other", "bilal", 0);
+    expect(stageLabel()).toBe("Bilal is presenting");
+    expect(
+      screen.getByLabelText("Bilal's shared screen").srcObject.getTracks()[0]
+        .label,
+    ).toBe("bilal-screen");
+    expect(shareTiles()).toEqual(["Show Host Ali's screen on the stage"]);
+    expect(screen.getByLabelText("Host Ali's screen")).toBeTruthy();
+    // share karne walon ke camera tiles bhi column mein apni jagah
+    const strip = screen.getByLabelText("Participants video");
+    expect(
+      [...strip.querySelectorAll("figure .meet-name")].map(
+        (el) => el.textContent,
+      ),
+    ).toEqual(["You", "Host Ali", "Bilal"]);
+  });
+
+  it("when I share after someone else, my share takes the stage for me and theirs goes to the column", async () => {
+    mockFetch(routes());
+    const display = new FakeStream([new FakeTrack("video", "screen")]);
+    const rendered = renderRoom({
+      getDisplayMedia: vi.fn(async () => display),
+    });
+    const sock = await joinWith(rendered.created, [HOST]);
+    await hostPresents(rendered.created, sock, 5_000);
+    expect(stageLabel()).toBe("Host Ali is presenting");
+    await act(async () => {
+      fireEvent.click(btn("Share screen"));
+    });
+    expect(stageLabel()).toBe("Sara (You, presenting)");
+    expect(
+      screen.getByLabelText("Preview of your shared screen").srcObject,
+    ).toBe(display);
+    expect(shareTiles()).toEqual(["Show Host Ali's screen on the stage"]);
+    // dono shares ek saath: host ki screen meri taraf bhi aa rahi hai, aur meri screen host ko ja rahi hai
+    expect(screen.getByLabelText("Host Ali's screen").srcObject).toBeTruthy();
+    expect(rendered.created.pcs[0].transceivers[2].sender.track.label).toBe(
+      "screen",
+    );
+  });
+
+  it("clicking a small share swaps it with the stage only on my screen, and a newer share takes the stage again", async () => {
+    mockFetch(routes());
+    const { created } = renderRoom();
+    const socket = await joinWith(created, [HOST, OTHER]);
+    await hostPresents(created, socket, 9_000);
+    await peerPresents(created, socket, 1, "p-other", "bilal", 4_000);
+    expect(stageLabel()).toBe("Bilal is presenting");
+
+    const sentBefore = socket.sent.length;
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Show Host Ali's screen on the stage",
+      }),
+    );
+    expect(stageLabel()).toBe("Host Ali is presenting");
+    expect(shareTiles()).toEqual(["Show Bilal's screen on the stage"]);
+    // swap sirf local: kisi ko koi message nahi gaya
+    expect(socket.sent.length).toBe(sentBefore);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show Bilal's screen on the stage" }),
+    );
+    expect(stageLabel()).toBe("Bilal is presenting");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Show Host Ali's screen on the stage",
+      }),
+    );
+    expect(stageLabel()).toBe("Host Ali is presenting");
+
+    // Bilal ne share band karke dobara shuru ki: nayi share, pin toot jata hai
+    await peerMedia(socket, "p-other", {
+      mic: true,
+      camera: true,
+      screen: { on: false, mid: "2", age: null },
+    });
+    await peerMedia(socket, "p-other", {
+      mic: true,
+      camera: true,
+      screen: { on: true, mid: "2", age: 0 },
+    });
+    expect(stageLabel()).toBe("Bilal is presenting");
+  });
+
+  it("when the stage share stops the other share takes the stage, and the grid returns when all stop", async () => {
+    mockFetch(routes());
+    const display = new FakeStream([new FakeTrack("video", "screen")]);
+    const { created } = renderRoom({
+      getDisplayMedia: vi.fn(async () => display),
+    });
+    const socket = await joinWith(created, [HOST]);
+    await hostPresents(created, socket, 5_000);
+    await act(async () => {
+      fireEvent.click(btn("Share screen"));
+    });
+    expect(stageLabel()).toBe("Sara (You, presenting)");
+
+    // meri (stage wali) share band: host ki share stage par
+    fireEvent.click(screen.getByRole("button", { name: "Stop presenting" }));
+    expect(stageLabel()).toBe("Host Ali is presenting");
+    expect(shareTiles()).toEqual([]);
+    expect(stage().classList.contains("presenting")).toBe(true);
+
+    await peerMedia(socket, "p-host", {
+      mic: true,
+      camera: true,
+      screen: { on: false, mid: "2", age: null },
+    });
+    expect(stage().classList.contains("grid-2")).toBe(true);
+    expect(stageLabel()).toBeNull();
+  });
+
+  it("when a column share stops, the stage stays and the tile disappears", async () => {
+    mockFetch(routes());
+    const { created } = renderRoom();
+    const socket = await joinWith(created, [HOST, OTHER]);
+    await hostPresents(created, socket, 8_000);
+    await peerPresents(created, socket, 1, "p-other", "bilal", 0);
+    expect(shareTiles()).toEqual(["Show Host Ali's screen on the stage"]);
+    await peerMedia(socket, "p-host", {
+      mic: true,
+      camera: true,
+      screen: { on: false, mid: "2", age: null },
+    });
+    expect(stageLabel()).toBe("Bilal is presenting");
+    expect(shareTiles()).toEqual([]);
+  });
+
+  it("a late joiner gets the shares in the right order from their age", async () => {
+    mockFetch(routes());
+    const { created } = renderRoom();
+    const socket = await joinWith(created, [HOST, OTHER]);
+    // dono ki halat join ke foran baad aati hai; host ki share nayi (2s), Bilal ki purani (60s)
+    await hostPresents(created, socket, 2_000);
+    await peerPresents(created, socket, 1, "p-other", "bilal", 60_000);
+    expect(stageLabel()).toBe("Host Ali is presenting");
+    expect(shareTiles()).toEqual(["Show Bilal's screen on the stage"]);
+  });
+
+  it("my own share in the column shows a card instead of a mirror when I share this tab", async () => {
+    mockFetch(routes());
+    const screenTrack = new FakeTrack("video", "screen");
+    const setConfig = vi.fn((c) => {
+      screenTrack.getCaptureHandle = () => ({ handle: c.handle, origin: "" });
+    });
+    const { created } = renderRoom({
+      getDisplayMedia: vi.fn(async () => new FakeStream([screenTrack])),
+      setCaptureHandleConfig: setConfig,
+    });
+    const socket = await joinWith(created, [HOST]);
+    await act(async () => {
+      fireEvent.click(btn("Share screen"));
+    });
+    // host baad mein share karta hai: meri share column mein
+    await hostPresents(created, socket, 0);
+    expect(stageLabel()).toBe("Host Ali is presenting");
+    const mine = screen.getByRole("button", {
+      name: "Show your screen on the stage",
+    });
+    expect(mine.textContent).toMatch(/You're presenting/);
+    expect(mine.querySelector("video")).toBeNull();
+    fireEvent.click(mine);
+    expect(stageLabel()).toBe("Sara (You, presenting)");
+  });
+});
+
+describe("MeetingRoom host controls while presenting still work (FR-017, BR-06)", () => {
+  it("a removed presenter's screen and connection are torn down and the grid returns", async () => {
+    mockFetch(routes());
+    const { created } = renderRoom();
+    const socket = await joinWith(created, [HOST, OTHER]);
+    await hostPresents(created, socket);
+    expect(stage().classList.contains("presenting")).toBe(true);
+    await act(async () =>
+      socket.receive({ type: "peer_removed", peer_id: "p-host" }),
+    );
+    expect(created.pcs[0].closed).toBe(true);
+    expect(created.pcs[1].closed).toBe(false);
+    expect(stage().classList.contains("grid-2")).toBe(true);
+    expect(screen.queryByText("Host Ali is presenting")).toBeNull();
+  });
+
+  it("if I am removed while presenting, my screen, camera and connections all stop", async () => {
+    mockFetch(routes());
+    const { created, socket, screenTrack, stream } = await joinAndShare();
+    await act(async () =>
+      socket.receive({ type: "peer_removed", peer_id: "p-me" }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /You were removed from this meeting/,
+    );
+    expect(screenTrack.stopped).toBe(true);
+    expect(stream.getTracks().every((t) => t.stopped)).toBe(true);
+    expect(created.pcs[0].closed).toBe(true);
+    expect(screen.queryByRole("button", { name: "Rejoin" })).toBeNull();
+  });
+
+  it("when the host ends the meeting during a share everyone sees it ended and media stops", async () => {
+    mockFetch(routes());
+    const { created, socket, screenTrack, stream } = await joinAndShare();
+    await act(async () => {
+      socket.receive({
+        type: "error",
+        code: "meeting_ended",
+        message: "This meeting has ended.",
+      });
+      socket.serverClose(4410);
+    });
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /This meeting has ended./,
+    );
+    expect(screenTrack.stopped).toBe(true);
+    expect(stream.getTracks().every((t) => t.stopped)).toBe(true);
+    expect(created.pcs[0].closed).toBe(true);
   });
 });
 
@@ -729,7 +1108,7 @@ describe("MeetingRoom helpers", () => {
     expect(formatDuration(-3)).toBe("0:00");
   });
 
-  it("picks grid classes, the presenter and avatar initials", () => {
+  it("picks grid classes, the shares in start order, the stage share and avatar initials", () => {
     expect([1, 2, 3, 4, 5, 6].map(gridClass)).toEqual([
       "grid-1",
       "grid-2",
@@ -738,15 +1117,47 @@ describe("MeetingRoom helpers", () => {
       "grid-6",
       "grid-6",
     ]);
+    const hostScreen = { id: "host" };
+    const otherScreen = { id: "other" };
+    const mine = { id: "mine" };
     const room = {
       selfId: "p-me",
+      self: ME,
       participants: [ME, HOST, OTHER],
-      peerMedia: { "p-host": { screen: true }, "p-other": { screen: true } },
-      remoteScreens: { "p-other": {} },
+      peerMedia: {
+        "p-host": { screen: true, screenStartedAt: 300 },
+        "p-other": { screen: true, screenStartedAt: 100 },
+      },
+      remoteScreens: { "p-host": hostScreen, "p-other": otherScreen },
+      sharing: true,
+      screenStream: mine,
+      screenStartedAt: 200,
     };
-    // jis ki screen stream abhi nahi aayi wo stage par nahi
-    expect(findPresenter(room)).toBe(OTHER);
-    expect(findPresenter({ ...room, peerMedia: {} })).toBeNull();
+    const shares = activeShares(room);
+    // purani pehle, nayi aakhir mein (apni share bhi)
+    expect(shares.map((sh) => [sh.key, sh.name, sh.self])).toEqual([
+      ["p-other", "Bilal", false],
+      ["self", "Sara", true],
+      ["p-host", "Host Ali", false],
+    ]);
+    expect(shares[2].stream).toBe(hostScreen);
+    // jis ki screen stream abhi nahi aayi ya signaling "off" ho wo shamil nahi
+    expect(
+      activeShares({ ...room, remoteScreens: {}, sharing: false }).length,
+    ).toBe(0);
+    expect(activeShares(null)).toEqual([]);
+
+    // stage: sab se nayi; click (pin) ke baad wo, jab tak nayi share na aaye
+    expect(pickStage(shares, null).key).toBe("p-host");
+    const pin = pinFor(shares, "p-other");
+    expect(pin).toEqual({ key: "p-other", since: 300 });
+    expect(pickStage(shares, pin).key).toBe("p-other");
+    const newer = [...shares, { key: "p-x", startedAt: 400 }];
+    expect(pickStage(newer, pin).key).toBe("p-x");
+    // pinned share band ho gayi to sab se nayi
+    expect(pickStage(shares.slice(1), pin).key).toBe("p-host");
+    expect(pickStage([], null)).toBeNull();
+
     expect(initialOf("  sara")).toBe("S");
     expect(initialOf("")).toBe("?");
   });

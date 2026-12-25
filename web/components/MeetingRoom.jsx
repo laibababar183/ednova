@@ -5,11 +5,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { apiRequest } from "@/lib/api";
 import { getToken } from "@/lib/auth";
 import Icon from "@/components/meeting/Icon";
-import MeetingTile, { ScreenStage } from "@/components/meeting/MeetingTile";
+import MeetingTile, {
+  ScreenStage,
+  ShareTile,
+} from "@/components/meeting/MeetingTile";
 import {
-  findPresenter,
+  activeShares,
   gridClass,
   initialOf,
+  pickStage,
+  pinFor,
 } from "@/components/meeting/layout";
 import {
   MAX_CHAT_CHARS,
@@ -42,6 +47,10 @@ function browserDeps() {
     getUserMedia: devices?.getUserMedia ? (c) => devices.getUserMedia(c) : null,
     getDisplayMedia: devices?.getDisplayMedia
       ? (c) => devices.getDisplayMedia(c)
+      : null,
+    // Capture Handle API (Chrome): isi tab ka share pehchanne ke liye; na ho to null
+    setCaptureHandleConfig: devices?.setCaptureHandleConfig
+      ? (c) => devices.setCaptureHandleConfig(c)
       : null,
   };
 }
@@ -162,7 +171,10 @@ function CenterCard({ children }) {
  * Meeting room (M-04): link check (FR-014), lobby, join with camera/mic or listen-only (UC-10 3a),
  * Google Meet jaisa dark stage (adaptive grid, presenter stage), bottom bar controls (FR-015), side panel
  * mein participants aur chat (FR-016), info popover mein share link (FR-013). Hamesha dark (.theme-dark),
- * site header ke baghair. Host controls (FR-017) full M-04 mein.
+ * site header ke baghair. Share ke waqt bara stage (presenter ko bhi) aur right mein tiles ka column.
+ * Kai log ek saath share kar sakte hain: stage par sab se nayi share, baqi shares column mein chhoti tiles
+ * (click se sirf apni screen par swap); share karne walon ke camera tiles bhi column mein rehte hain.
+ * Host controls (FR-017) full M-04 mein; abhi `peer_removed` aur meeting-ended ka client handling.
  * `deps` tests ke liye: { getUserMedia, getDisplayMedia, createSocket, createPeerConnection, createMediaStream }.
  */
 export default function MeetingRoom({ link, onSignedOut, deps }) {
@@ -173,11 +185,14 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
   const [shareNotice, setShareNotice] = useState(null);
   const [unsupportedDismissed, setUnsupportedDismissed] = useState(false);
   const [panel, setPanel] = useState(null); // null | "chat" | "people"
+  // Click se stage par rakhi share (sirf meri screen par; signaling nahi jati)
+  const [pin, setPin] = useState(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [chatText, setChatText] = useState("");
   const [localStream, setLocalStream] = useState(null);
   const clientRef = useRef(null);
+  const captureHandleRef = useRef(null);
   const env = { ...browserDeps(), ...deps };
   const canShare = Boolean(env.getDisplayMedia);
 
@@ -211,6 +226,26 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
     });
   }, [load]);
 
+  // Is tab ka random capture handle (FR-015): presenter isi tab ko share kare to preview ki jagah card
+  useEffect(() => {
+    if (!env.setCaptureHandleConfig) return;
+    const handle =
+      globalThis.crypto?.randomUUID?.() ||
+      `ednova-${Math.random().toString(36).slice(2)}`;
+    try {
+      env.setCaptureHandleConfig({
+        handle,
+        exposeOrigin: false,
+        permittedOrigins: [window.location.origin],
+      });
+      captureHandleRef.current = handle;
+    } catch {
+      captureHandleRef.current = null;
+    }
+    // sirf pehli dafa (handle poori page zindagi ke liye)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Page chhorne par meeting se nikal jao (peer connections aur camera band)
   useEffect(() => () => clientRef.current?.leave(), []);
 
@@ -242,6 +277,7 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
       token: getToken(),
       rtcConfig,
       localStream: stream,
+      captureHandle: captureHandleRef.current,
       onUpdate: (state) => setRoom(state),
       ...(env.createSocket && { createSocket: env.createSocket }),
       ...(env.createPeerConnection && {
@@ -288,7 +324,13 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
     }
     try {
       client.startScreenShare(
-        await env.getDisplayMedia({ video: true, audio: false }),
+        await env.getDisplayMedia({
+          video: true,
+          audio: false,
+          // isi tab ka share bhi mumkin (card dikhta hai), share ke dauran surface badalna bhi
+          selfBrowserSurface: "include",
+          surfaceSwitching: "include",
+        }),
       );
     } catch (err) {
       setShareNotice(
@@ -458,7 +500,10 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
 
     const participants = room?.participants || [];
     const others = participants.filter((p) => p.peer_id !== room.selfId);
-    const presenter = findPresenter(room);
+    // Kai shares ek saath: stage par sab se nayi (ya meri click ki hui), baqi column mein, nayi pehle
+    const shares = activeShares(room);
+    const presenter = pickStage(shares, pin);
+    const sideShares = shares.filter((sh) => sh !== presenter).reverse();
     const hasMic = Boolean(localStream?.getAudioTracks().length);
     const hasCamera = Boolean(localStream?.getVideoTracks().length);
 
@@ -472,7 +517,6 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
         cameraOff={!room.cameraOn}
         micOff={!room.micOn}
         speaking={Boolean(room.speaking?.self)}
-        presentingStream={room.sharing ? room.screenStream : null}
       />
     );
     const otherTiles = others.map((p) => {
@@ -554,10 +598,21 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
           {presenter ? (
             <div className="meet-stage presenting" data-testid="meet-stage">
               <ScreenStage
-                stream={room.remoteScreens[presenter.peer_id]}
+                stream={presenter.stream}
                 name={presenter.name}
+                self={presenter.self}
+                selfCapture={presenter.self && room.selfCapture}
+                onStop={() => clientRef.current?.stopScreenShare()}
               />
               <div className="meet-strip" aria-label="Participants video">
+                {sideShares.map((sh) => (
+                  <ShareTile
+                    key={`share-${sh.key}`}
+                    share={sh}
+                    selfCapture={sh.self && room.selfCapture}
+                    onSelect={() => setPin(pinFor(shares, sh.key))}
+                  />
+                ))}
                 {selfTile}
                 {otherTiles}
               </div>

@@ -461,7 +461,74 @@ main.page > .stack {
   font-size: var(--text-sm);
 }
 
-.meet-presenting {
+/* Small share tile in the column (participant-tile size); click puts it on my stage */
+button.meet-share-tile {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 3px solid var(--color-border);
+  background: var(--color-navy);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+button.meet-share-tile:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: var(--color-navy);
+  color: var(--color-text);
+}
+
+.meet-share-card {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  background: var(--color-surface-2);
+  color: var(--color-on-primary-soft);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+/* Stage header (top right): "<name> (You, presenting)" + Stop presenting, or "<name> is presenting" */
+.meet-stage-head {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  max-width: calc(100% - var(--space-5));
+}
+
+.meet-stage-label {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+button.meet-stop-present {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+}
+
+/* Presenter shares this same tab: card instead of a mirror-in-mirror preview */
+.meet-self-capture {
   position: absolute;
   inset: 0;
   display: flex;
@@ -469,20 +536,29 @@ main.page > .stack {
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  padding: var(--space-3);
+  padding: var(--space-5);
+  background: var(--color-surface-2);
+  text-align: center;
 }
 
-.meet-presenting p {
+.meet-self-capture-icon {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  color: var(--color-on-primary-soft);
+}
+
+.meet-self-capture-title {
   margin: 0;
+  font-size: var(--text-xl);
   font-weight: var(--weight-semibold);
 }
 
-.meet-preview {
-  width: min(70%, 280px);
-  max-height: 60%;
-  border-radius: var(--radius-md);
-  background: var(--color-navy);
-  object-fit: contain;
+.meet-self-capture .meet-tile-note {
+  max-width: 420px;
 }
 
 .meet-name {
@@ -793,6 +869,24 @@ button.meet-btn:focus-visible .meet-tooltip {
   overflow-wrap: anywhere;
 }
 
+/* Narrow stage (small window, or chat panel open on a small screen): camera tiles go below the screen */
+@container (max-width: 720px) {
+  .meet-stage.presenting {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 112px;
+  }
+
+  .meet-strip {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .meet-strip .meet-tile {
+    height: 100%;
+  }
+}
+
 /* Phone: compact bar, panel over the stage at full width */
 @media (max-width: 640px) {
   .meet-shell.with-panel {
@@ -819,21 +913,6 @@ button.meet-btn:focus-visible .meet-tooltip {
   .meet-grid.grid-6 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-auto-rows: minmax(0, 1fr);
-  }
-
-  .meet-stage.presenting {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) 104px;
-  }
-
-  .meet-strip {
-    flex-direction: row;
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
-
-  .meet-strip .meet-tile {
-    height: 100%;
   }
 
   /* panel covers the stage at full width, right above the bar */
