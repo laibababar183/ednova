@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getToken, setToken } from "@/lib/auth";
+import { notifyCoursesChanged } from "@/lib/courseEvents";
 import { mockFetch } from "@/test-utils/fetchMock";
 import AppShell, { isAppPath } from "./AppShell";
 
@@ -185,5 +186,20 @@ describe("AppShell top bar and sidebar (design system app shell)", () => {
     expect(isAppPath("/login")).toBe(false);
     expect(isAppPath("/extension/connect")).toBe(false);
     expect(isAppPath("/dashboarding")).toBe(false);
+  });
+
+  it("reloads the sidebar courses when a class is hidden or shown (hidden classes are not listed)", async () => {
+    await renderShell();
+    await within(sidebar()).findByText("Pakistan Studies");
+    // Backend ki default list ab hidden class nahi deti
+    const { calls } = mockFetch({
+      "GET /api/courses": { body: { courses: [COURSES[0]] } },
+    });
+    act(() => notifyCoursesChanged());
+    await waitFor(() =>
+      expect(within(sidebar()).queryByText("Pakistan Studies")).toBeNull(),
+    );
+    expect(within(sidebar()).getByText("Parallel Computing")).toBeTruthy();
+    expect(calls.map((c) => c.path)).toEqual(["/api/courses"]);
   });
 });

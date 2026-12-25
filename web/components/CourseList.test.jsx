@@ -90,3 +90,55 @@ describe("CourseList tiles (design system tile pattern, FR-005, FR-012)", () => 
     expect(screen.getByText("No courses yet.")).toBeTruthy();
   });
 });
+
+describe("CourseList Hide class menu (user-approved addition)", () => {
+  it("the ⋮ menu hides a class and Escape closes it with focus back", () => {
+    const onToggleHidden = vi.fn();
+    render(
+      <CourseList
+        courses={[COURSE]}
+        emptyMessage="none"
+        onSync={vi.fn()}
+        onToggleHidden={onToggleHidden}
+      />,
+    );
+    const more = screen.getByRole("button", {
+      name: "More options for Parallel Computing",
+    });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: "Hide class" })).toBeNull();
+    expect(document.activeElement).toBe(more);
+
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("button", { name: "Hide class" }));
+    expect(onToggleHidden).toHaveBeenCalledWith(COURSE);
+    expect(screen.queryByRole("button", { name: "Hide class" })).toBeNull();
+  });
+
+  it("a hidden tile offers Unhide instead of Sync now", () => {
+    const onToggleHidden = vi.fn();
+    const hidden = { ...COURSE, hidden: true };
+    render(
+      <CourseList
+        courses={[hidden]}
+        emptyMessage="none"
+        onSync={vi.fn()}
+        onToggleHidden={onToggleHidden}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /^Sync / })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Unhide Parallel Computing" }),
+    );
+    expect(onToggleHidden).toHaveBeenCalledWith(hidden);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "More options for Parallel Computing",
+      }),
+    );
+    expect(screen.getByRole("button", { name: "Unhide class" })).toBeTruthy();
+  });
+});

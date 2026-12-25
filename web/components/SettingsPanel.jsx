@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import CourseVisibilitySettings from "@/components/CourseVisibilitySettings";
 import { apiRequest } from "@/lib/api";
 import { clearToken } from "@/lib/auth";
 import { DEFAULT_THEME, getTheme, saveTheme } from "@/lib/theme";
@@ -30,8 +31,8 @@ const ACTIONS = {
 };
 
 /**
- * Account settings (FR-025): Google connection, theme (website par default dark, sirf isi browser mein),
- * notifications, disconnect aur deletion (FR-004).
+ * Account settings (FR-025): Google connection, kaun si classes dikhen (Hide class, user-approved addition),
+ * theme (website par default dark, sirf isi browser mein), notifications, disconnect aur deletion (FR-004).
  * Har destructive action se pehle ConfirmDialog (BR-03). Session expire ho to onSignedOut().
  */
 export default function SettingsPanel({ onSignedOut }) {
@@ -161,6 +162,8 @@ export default function SettingsPanel({ onSignedOut }) {
           </>
         )}
       </section>
+
+      <CourseVisibilitySettings onSignedOut={onSignedOut} />
 
       <section className="card stack" aria-labelledby="appearance-heading">
         <h2 id="appearance-heading">Appearance</h2>

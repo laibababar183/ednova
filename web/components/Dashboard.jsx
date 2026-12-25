@@ -3,10 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import CourseList from "@/components/CourseList";
 import { apiRequest } from "@/lib/api";
+import { notifyCoursesChanged } from "@/lib/courseEvents";
 
 // FR-012: course pending/syncing ho to itne waqfe se status refresh; zyada se zyada itni dafa (5 minute)
 const POLL_INTERVAL_MS = 10000;
 const MAX_POLLS = 30;
+// Hide class (user-approved addition): dashboard ko hidden classes bhi chahiye ("Hidden classes (N)")
+const COURSES_URL = "/api/courses?include_hidden=true";
 
 /** Kya koi course abhi update ho raha hai ya pehli sync ka intezar hai? */
 function anyUpdating(courses) {
@@ -46,7 +49,8 @@ function GoogleSection({ google, onConnect, connecting }) {
 
 /**
  * Website dashboard (FR-023): user, Google connection aur courses (FR-005) un ke sync status ke saath (FR-012).
- * Session expire ho to onSignedOut() chalta hai (UC-02 1a).
+ * Hide class (user-approved addition): tile ke ⋮ menu se "Hide class"; hidden classes neeche band
+ * "Hidden classes (N)" mein, jahan se Unhide. Session expire ho to onSignedOut() chalta hai (UC-02 1a).
  * `pollInterval` aur `maxPolls` sirf tests ke liye badle jate hain.
  */
 export default function Dashboard({
@@ -59,6 +63,7 @@ export default function Dashboard({
   const [connecting, setConnecting] = useState(false);
   const [actionError, setActionError] = useState(null);
   const [notices, setNotices] = useState({});
+  const [visibilityNote, setVisibilityNote] = useState(null);
   const polls = useRef(0);
 
   /** User, settings aur courses ek saath laata hai. */
@@ -67,7 +72,7 @@ export default function Dashboard({
       const [user, settings, courses] = await Promise.all([
         apiRequest("/api/auth/me"),
         apiRequest("/api/settings"),
-        apiRequest("/api/courses"),
+        apiRequest(COURSES_URL),
       ]);
       setState({
         status: "ready",
@@ -91,7 +96,7 @@ export default function Dashboard({
   /** Sirf course list dobara laata hai (status refresh ke liye). */
   const refreshCourses = useCallback(async () => {
     try {
-      const { courses } = await apiRequest("/api/courses");
+      const { courses } = await apiRequest(COURSES_URL);
       setState((prev) =>
         prev.status === "ready" ? { ...prev, courses } : prev,
       );
@@ -104,7 +109,7 @@ export default function Dashboard({
   const updating =
     state.status === "ready" &&
     state.google.status === "active" &&
-    anyUpdating(state.courses);
+    anyUpdating(state.courses.filter((c) => !c.hidden));
   useEffect(() => {
     if (!updating || polls.current >= maxPolls) return undefined;
     const timer = setTimeout(() => {
@@ -132,6 +137,49 @@ export default function Dashboard({
       setNotices((prev) => ({
         ...prev,
         [courseId]: { text: err.message, error: true },
+      }));
+    }
+  }
+
+  /** Hide class / Unhide: backend par setting badalta hai, tile ko sahi list mein le jata hai, sidebar ko batata hai. */
+  async function toggleHidden(course) {
+    const hidden = !course.hidden;
+    setNotices((prev) => ({ ...prev, [course.id]: { busy: true } }));
+    try {
+      const updated = await apiRequest(`/api/courses/${course.id}`, {
+        method: "PATCH",
+        body: { hidden },
+      });
+      setState((prev) =>
+        prev.status === "ready"
+          ? {
+              ...prev,
+              courses: prev.courses.map((c) =>
+                c.id === updated.id ? updated : c,
+              ),
+            }
+          : prev,
+      );
+      setNotices((prev) => {
+        const next = { ...prev };
+        delete next[course.id];
+        return next;
+      });
+      setVisibilityNote({
+        kind: "status",
+        text: hidden
+          ? `${course.name} is hidden. You can find it under Hidden classes.`
+          : `${course.name} is shown again. EDNOVA will update it soon.`,
+      });
+      notifyCoursesChanged();
+    } catch (err) {
+      if (err.status === 401) {
+        onSignedOut();
+        return;
+      }
+      setNotices((prev) => ({
+        ...prev,
+        [course.id]: { text: err.message, error: true },
       }));
     }
   }
@@ -166,6 +214,18 @@ export default function Dashboard({
     );
   }
 
+  const visibleCourses = state.courses.filter((c) => !c.hidden);
+  const hiddenCourses = state.courses.filter((c) => c.hidden);
+  const canSync = state.google.status === "active";
+  let emptyMessage =
+    state.google.status === "not_connected"
+      ? "No courses yet. Connect Google Classroom to import them."
+      : "No active Google Classroom courses were found for this account.";
+  if (hiddenCourses.length && !visibleCourses.length) {
+    emptyMessage =
+      "All your classes are hidden. Open Hidden classes below to show them again.";
+  }
+
   return (
     <div className="stack">
       {/* Settings aur Sign out ab app shell (sidebar, avatar menu) mein hain */}
@@ -186,16 +246,33 @@ export default function Dashboard({
 
       <section className="stack" aria-labelledby="courses-heading">
         <h2 id="courses-heading">Your courses</h2>
+        {visibilityNote && (
+          <p className="notice" role={visibilityNote.kind}>
+            {visibilityNote.text}
+          </p>
+        )}
         <CourseList
-          courses={state.courses}
-          onSync={state.google.status === "active" ? syncCourse : undefined}
+          courses={visibleCourses}
+          onSync={canSync ? syncCourse : undefined}
+          onToggleHidden={toggleHidden}
           notices={notices}
-          emptyMessage={
-            state.google.status === "not_connected"
-              ? "No courses yet. Connect Google Classroom to import them."
-              : "No active Google Classroom courses were found for this account."
-          }
+          emptyMessage={emptyMessage}
         />
+        {hiddenCourses.length > 0 && (
+          <details className="hidden-classes">
+            <summary>Hidden classes ({hiddenCourses.length})</summary>
+            <p className="muted">
+              Hidden classes are not shown in the sidebar or the extension, and
+              EDNOVA does not update them. Their indexed content stays.
+            </p>
+            <CourseList
+              courses={hiddenCourses}
+              onToggleHidden={toggleHidden}
+              notices={notices}
+              emptyMessage=""
+            />
+          </details>
+        )}
       </section>
     </div>
   );

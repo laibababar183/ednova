@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setToken } from "@/lib/auth";
+import { COURSES_CHANGED } from "@/lib/courseEvents";
 import { mockFetch } from "@/test-utils/fetchMock";
 import Dashboard from "./Dashboard";
 
@@ -249,5 +250,94 @@ describe("Dashboard course sync (FR-012, M-03)", () => {
     await screen.findByText("Waiting for first sync");
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(calls).toBe(3); // pehla load + 2 refresh, phir band
+  });
+});
+
+describe("Dashboard Hide class (user-approved addition)", () => {
+  const ALL = [
+    { ...COURSES[1], id: "c2", hidden: false },
+    {
+      id: "c3",
+      name: "Old Calculus",
+      section: "1-B",
+      sync_status: "success",
+      last_synced_at: "2026-10-01T10:00:00Z",
+      hidden: true,
+    },
+  ];
+
+  it("asks for hidden classes too and shows them under a collapsed Hidden classes (N)", async () => {
+    mockFetch(dashboardRoutes(CONNECTED, ALL));
+    render(<Dashboard onSignedOut={vi.fn()} />);
+    await screen.findByText("CS-305 Algorithms");
+    const urls = globalThis.fetch.mock.calls.map(([url]) => String(url));
+    expect(
+      urls.some((u) => u.endsWith("/api/courses?include_hidden=true")),
+    ).toBe(true);
+    const details = screen.getByText("Hidden classes (1)").closest("details");
+    expect(details.open).toBe(false);
+    expect(details.textContent).toContain("Old Calculus");
+    const main = screen.getAllByRole("list")[0];
+    expect(main.textContent).not.toContain("Old Calculus");
+    // Hidden tile par Sync now nahi
+    expect(
+      screen.queryByRole("button", { name: "Sync Old Calculus now" }),
+    ).toBeNull();
+  });
+
+  it("hides a class from the tile menu, moves it and tells the sidebar", async () => {
+    const listener = vi.fn();
+    window.addEventListener(COURSES_CHANGED, listener);
+    const { calls } = mockFetch({
+      ...dashboardRoutes(CONNECTED, ALL),
+      "PATCH /api/courses/c2": (body) => ({
+        body: { ...ALL[0], hidden: body.hidden },
+      }),
+    });
+    render(<Dashboard onSignedOut={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "More options for CS-305 Algorithms",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Hide class" }));
+
+    expect(
+      (await screen.findByText(/is hidden\. You can find it/)).textContent,
+    ).toBe(
+      "CS-305 Algorithms is hidden. You can find it under Hidden classes.",
+    );
+    expect(calls.find((c) => c.method === "PATCH").body).toEqual({
+      hidden: true,
+    });
+    expect(screen.getByText("Hidden classes (2)")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "All your classes are hidden. Open Hidden classes below to show them again.",
+      ),
+    ).toBeTruthy();
+    expect(listener).toHaveBeenCalledTimes(1);
+    window.removeEventListener(COURSES_CHANGED, listener);
+  });
+
+  it("unhides a class from the Hidden classes section", async () => {
+    const { calls } = mockFetch({
+      ...dashboardRoutes(CONNECTED, ALL),
+      "PATCH /api/courses/c3": (body) => ({
+        body: { ...ALL[1], hidden: body.hidden },
+      }),
+    });
+    render(<Dashboard onSignedOut={vi.fn()} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Unhide Old Calculus" }),
+    );
+    await screen.findByText(/Old Calculus is shown again/);
+    expect(calls.find((c) => c.method === "PATCH").body).toEqual({
+      hidden: false,
+    });
+    expect(screen.queryByText(/^Hidden classes/)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Sync Old Calculus now" }),
+    ).toBeTruthy();
   });
 });

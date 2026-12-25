@@ -59,7 +59,8 @@ export default function CourseWorkspace({
   const load = useCallback(async () => {
     try {
       const [courses, docs] = await Promise.all([
-        apiRequest("/api/courses"),
+        // Hidden class ka page bhi seedha link se khulta hai (user ki apni class)
+        apiRequest("/api/courses?include_hidden=true"),
         apiRequest(`/api/courses/${courseId}/documents`),
       ]);
       const course = courses.courses.find((c) => c.id === courseId);
@@ -107,6 +108,12 @@ export default function CourseWorkspace({
           <h1>{course.name}</h1>
           {course.section && (
             <p className="course-section">Section {course.section}</p>
+          )}
+          {course.hidden && (
+            <p className="muted">
+              <span className="chip">Hidden</span> EDNOVA does not update this
+              class. Unhide it from the dashboard.
+            </p>
           )}
           <p className="muted">
             {course.last_synced_at

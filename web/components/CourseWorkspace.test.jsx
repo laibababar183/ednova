@@ -64,6 +64,26 @@ describe("CourseWorkspace (FR-005, UC-04..UC-07)", () => {
     expect(screen.getByRole("tab", { name: "Notes & summaries" })).toBeTruthy();
   });
 
+  it("a hidden class still opens from its link, marked Hidden (Hide class addition)", async () => {
+    mockFetch(
+      routes({
+        "GET /api/courses": {
+          body: { courses: [{ ...COURSE, hidden: true }] },
+        },
+      }),
+    );
+    render(<CourseWorkspace courseId="c1" onSignedOut={vi.fn()} />);
+    await screen.findByRole("heading", {
+      name: "SE-301 Software Architecture",
+    });
+    expect(screen.getByText("Hidden").className).toBe("chip");
+    expect(screen.getByText(/does not update this class/)).toBeTruthy();
+    const urls = globalThis.fetch.mock.calls.map(([url]) => String(url));
+    expect(
+      urls.some((u) => u.endsWith("/api/courses?include_hidden=true")),
+    ).toBe(true);
+  });
+
   it("shows an error for a course the user cannot access (NFR-05)", async () => {
     mockFetch(
       routes({

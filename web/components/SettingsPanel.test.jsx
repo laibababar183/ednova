@@ -28,7 +28,10 @@ async function renderLoaded(onSignedOut = vi.fn()) {
 
 describe("SettingsPanel (FR-025, FR-004)", () => {
   it("cancelling the confirmation sends no delete request (BRT-03)", async () => {
-    const { calls } = mockFetch({ "GET /api/settings": { body: SETTINGS } });
+    const { calls } = mockFetch({
+      "GET /api/courses": { body: { courses: [] } },
+      "GET /api/settings": { body: SETTINGS },
+    });
     await renderLoaded();
     fireEvent.click(screen.getByRole("button", { name: "Delete all data" }));
     expect(screen.getByRole("dialog")).toBeTruthy();
@@ -40,7 +43,10 @@ describe("SettingsPanel (FR-025, FR-004)", () => {
   });
 
   it("Escape closes the dialog without deleting", async () => {
-    const { calls } = mockFetch({ "GET /api/settings": { body: SETTINGS } });
+    const { calls } = mockFetch({
+      "GET /api/courses": { body: { courses: [] } },
+      "GET /api/settings": { body: SETTINGS },
+    });
     await renderLoaded();
     fireEvent.click(screen.getByRole("button", { name: "Delete account" }));
     expect(document.activeElement.textContent).toBe("Cancel");
@@ -52,6 +58,7 @@ describe("SettingsPanel (FR-025, FR-004)", () => {
   it("disconnects Google after confirmation and reloads settings (UC-14)", async () => {
     let connected = true;
     const { calls } = mockFetch({
+      "GET /api/courses": { body: { courses: [] } },
       "GET /api/settings": () => ({
         body: connected
           ? SETTINGS
@@ -83,6 +90,7 @@ describe("SettingsPanel (FR-025, FR-004)", () => {
 
   it("deleting the account clears the session (UC-15)", async () => {
     mockFetch({
+      "GET /api/courses": { body: { courses: [] } },
       "GET /api/settings": { body: SETTINGS },
       "DELETE /api/account/data": {
         body: {
@@ -107,6 +115,7 @@ describe("SettingsPanel (FR-025, FR-004)", () => {
 
   it("shows a partial deletion as an alert and keeps the session (UC-15 exceptions)", async () => {
     mockFetch({
+      "GET /api/courses": { body: { courses: [] } },
       "GET /api/settings": { body: SETTINGS },
       "DELETE /api/account/data": {
         status: 207,
@@ -130,6 +139,7 @@ describe("SettingsPanel (FR-025, FR-004)", () => {
 
   it("saves the notification preference", async () => {
     const { calls } = mockFetch({
+      "GET /api/courses": { body: { courses: [] } },
       "GET /api/settings": { body: SETTINGS },
       "PATCH /api/settings": (body) => ({
         body: { ...SETTINGS, preferences: body.preferences },
@@ -150,6 +160,7 @@ describe("SettingsPanel (FR-025, FR-004)", () => {
 
   it("sends the user to sign in when the session expired", async () => {
     mockFetch({
+      "GET /api/courses": { body: { courses: [] } },
       "GET /api/settings": {
         status: 401,
         body: { error: "unauthorized", message: "Please sign in again." },
@@ -165,7 +176,10 @@ describe("SettingsPanel theme (website default dark)", () => {
   it("starts on Dark, switches to Light and Same as my device, and only saves in this browser", async () => {
     window.localStorage.removeItem("ednova_theme");
     document.documentElement.setAttribute("data-theme", "dark");
-    const { calls } = mockFetch({ "GET /api/settings": { body: SETTINGS } });
+    const { calls } = mockFetch({
+      "GET /api/courses": { body: { courses: [] } },
+      "GET /api/settings": { body: SETTINGS },
+    });
     await renderLoaded();
     const select = screen.getByLabelText("Theme");
     expect(select.value).toBe("dark");

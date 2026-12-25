@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Icon from "@/components/meeting/Icon";
 import { initialOf } from "@/components/meeting/layout";
 import { apiRequest } from "@/lib/api";
+import { COURSES_CHANGED } from "@/lib/courseEvents";
 import { clearToken, getToken } from "@/lib/auth";
 
 // Sidebar sirf in pages par (signed-in app). Login, register, home aur extension connect par sirf top bar.
@@ -79,6 +80,25 @@ export default function AppShell({ children, isMobile = defaultIsMobile }) {
       cancelled = true;
     };
   }, [pathname]);
+
+  // Hide class: kisi page par class hide/unhide ho to sidebar ki list dobara (hidden classes is mein nahi aatin)
+  useEffect(() => {
+    if (!signedIn) return undefined;
+    let cancelled = false;
+    /** Sidebar ki course list dobara laata hai. */
+    const reload = () => {
+      apiRequest("/api/courses")
+        .then((list) => {
+          if (!cancelled) setCourses(list.courses || []);
+        })
+        .catch(() => {});
+    };
+    window.addEventListener(COURSES_CHANGED, reload);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(COURSES_CHANGED, reload);
+    };
+  }, [signedIn]);
 
   // Mobile drawer khule to focus pehle link par, band ho to wapas hamburger par
   useEffect(() => {
