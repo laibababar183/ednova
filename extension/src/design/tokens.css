@@ -121,6 +121,40 @@
   color-scheme: dark;
 }
 
+/* M-04 meeting room: always dark, whatever the site or OS theme (same values as the dark block) */
+.theme-dark {
+  --color-bg: #0b1324;
+  --color-surface: #111c33;
+  --color-surface-2: #18253f;
+  --color-text: #e6ecf5;
+  --color-muted: #9dabc2;
+  --color-border: #2a3a58;
+  --color-border-strong: #6b7c99;
+  --color-navy: #0a1730;
+  --color-on-navy: #ffffff;
+  --color-on-navy-muted: #aebbd2;
+  --color-accent-on-navy: #2dd4bf;
+  --color-primary: #2dd4bf;
+  --color-primary-hover: #5ee6d3;
+  --color-on-primary: #042f2e;
+  --color-primary-soft: #123a3b;
+  --color-on-primary-soft: #99f0e3;
+  --color-success: #5edacb;
+  --color-success-soft: #123a3b;
+  --color-warning: #fec84b;
+  --color-warning-soft: #3a2a12;
+  --color-danger: #fda29b;
+  --color-danger-soft: #3b1a1d;
+  --color-info: #9db8ff;
+  --color-focus: #2dd4bf;
+  --color-bubble-user: #1d4f5a;
+  --color-on-bubble-user: #ffffff;
+  --color-skeleton: #1f2c47;
+  --shadow-sm: none;
+  --shadow-md: 0 4px 16px rgb(0 0 0 / 35%);
+  color-scheme: dark;
+}
+
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --color-bg: #0b1324;
