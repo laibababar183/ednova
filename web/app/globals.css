@@ -275,3 +275,75 @@ main.page > .stack {
 .card.stack > button:not([type="submit"]) {
   align-self: flex-start;
 }
+
+/* M-04 meeting room: video grid + side panel (participants, chat) */
+.meeting-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.video-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--space-3);
+}
+
+.video-tile {
+  position: relative;
+  margin: 0;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--color-navy);
+  box-shadow: var(--shadow-md);
+}
+
+.video-tile video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.video-placeholder {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--color-on-navy-muted);
+}
+
+.video-label {
+  position: absolute;
+  left: var(--space-2);
+  bottom: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--color-navy);
+  color: var(--color-on-navy);
+  font-size: var(--text-sm);
+}
+
+.meeting-controls {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.meeting-side h2 {
+  font-size: var(--text-md);
+}
+
+.meeting-chat {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.meeting-chat-input {
+  flex: 1;
+}
+
+@media (max-width: 860px) {
+  .meeting-layout {
+    grid-template-columns: 1fr;
+  }
+}

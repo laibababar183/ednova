@@ -98,4 +98,79 @@ describe("CourseWorkspace (FR-005, UC-04..UC-07)", () => {
     render(<CourseWorkspace courseId="c1" onSignedOut={onSignedOut} />);
     await waitFor(() => expect(onSignedOut).toHaveBeenCalled());
   });
+
+  it("starts a meeting and opens its room (FR-013, API-10)", async () => {
+    const { calls } = mockFetch(
+      routes({
+        "POST /api/courses/c1/meetings": {
+          status: 201,
+          body: {
+            id: "LinkTok_123",
+            share_url: "http://localhost:3000/meetings/LinkTok_123",
+            status: "active",
+          },
+        },
+      }),
+    );
+    const onOpenMeeting = vi.fn();
+    render(
+      <CourseWorkspace
+        courseId="c1"
+        onSignedOut={vi.fn()}
+        onOpenMeeting={onOpenMeeting}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Start meeting" }),
+    );
+    await waitFor(() =>
+      expect(onOpenMeeting).toHaveBeenCalledWith("LinkTok_123"),
+    );
+    expect(calls.find((c) => c.method === "POST").headers.Authorization).toBe(
+      "Bearer jwt-abc",
+    );
+  });
+
+  it("shows an error with retry and never a link when creation fails (FR-013)", async () => {
+    let attempts = 0;
+    mockFetch(
+      routes({
+        "POST /api/courses/c1/meetings": () => {
+          attempts += 1;
+          return attempts === 1
+            ? {
+                status: 429,
+                body: {
+                  error: "rate_limited",
+                  message:
+                    "Too many requests. Please wait a minute and try again.",
+                },
+              }
+            : { status: 201, body: { id: "Second_456" } };
+        },
+      }),
+    );
+    const onOpenMeeting = vi.fn();
+    render(
+      <CourseWorkspace
+        courseId="c1"
+        onSignedOut={vi.fn()}
+        onOpenMeeting={onOpenMeeting}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Start meeting" }),
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/Could not start the meeting/);
+    expect(alert.textContent).toMatch(/Too many requests/);
+    expect(document.body.textContent).not.toMatch(/\/meetings\//);
+    expect(onOpenMeeting).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(onOpenMeeting).toHaveBeenCalledWith("Second_456"),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });

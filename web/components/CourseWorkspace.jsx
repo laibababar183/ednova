@@ -17,10 +17,35 @@ const TABS = [
  * Selected course ka page (FR-005: course selection identifies the active course; UC-04..UC-07).
  * Course ka naam aur last sync (UC-04 assumption) dikhata hai, aur Chat / Quiz / Notes tabs.
  * Course is user ka na ho to backend 403 deta hai aur page error dikhata hai (NFR-05).
+ * "Start meeting" (FR-013, API-10) meeting banata hai aur `onOpenMeeting(linkToken)` se room kholta hai.
  */
-export default function CourseWorkspace({ courseId, onSignedOut }) {
+export default function CourseWorkspace({
+  courseId,
+  onSignedOut,
+  onOpenMeeting = () => {},
+}) {
   const [state, setState] = useState({ status: "loading" });
   const [tab, setTab] = useState("chat");
+  const [meetingState, setMeetingState] = useState({ status: "idle" });
+
+  /** FR-013: meeting banao; fail ho (error, 429) to error aur retry, koi link nahi dikhta. */
+  const startMeeting = async () => {
+    setMeetingState({ status: "creating" });
+    try {
+      const meeting = await apiRequest(`/api/courses/${courseId}/meetings`, {
+        method: "POST",
+        body: {},
+      });
+      setMeetingState({ status: "idle" });
+      onOpenMeeting(meeting.id);
+    } catch (err) {
+      if (err.status === 401) {
+        onSignedOut();
+        return;
+      }
+      setMeetingState({ status: "error", message: err.message });
+    }
+  };
 
   /** Course (course list se) aur us ke indexed documents laata hai. */
   const load = useCallback(async () => {
@@ -78,8 +103,26 @@ export default function CourseWorkspace({ courseId, onSignedOut }) {
             {course.sync_status === "syncing" && " · Updating now…"}
           </p>
         </div>
-        <Link href="/dashboard">Back to dashboard</Link>
+        <div className="row">
+          <button
+            type="button"
+            onClick={startMeeting}
+            disabled={meetingState.status === "creating"}
+          >
+            {meetingState.status === "creating" ? "Starting…" : "Start meeting"}
+          </button>
+          <Link href="/dashboard">Back to dashboard</Link>
+        </div>
       </div>
+
+      {meetingState.status === "error" && (
+        <div className="notice error" role="alert">
+          <p>Could not start the meeting. {meetingState.message}</p>
+          <button type="button" className="secondary" onClick={startMeeting}>
+            Try again
+          </button>
+        </div>
+      )}
 
       <div className="tabs" role="tablist" aria-label="Course tools">
         {TABS.map(([value, label]) => (
