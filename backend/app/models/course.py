@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.sync import SyncStatus, sync_error_message
 
@@ -22,6 +22,8 @@ class CourseOut(BaseModel):
     sync_error_message: str | None = None
     # FR-027 / Figure 4.17: course ke kitne materials index ho chuke hain (chat/quiz inhi se jawab dete hain)
     material_count: int = 0
+    # Hide class (user-approved addition): sirf isi user ke record par; hidden course ka sync band rehta hai
+    hidden: bool = False
 
 
 class CourseListResponse(BaseModel):
@@ -45,4 +47,26 @@ def course_out(course: dict, material_count: int = 0) -> CourseOut:
         sync_error=error,
         sync_error_message=sync_error_message(error),
         material_count=material_count,
+        hidden=bool(course.get("hidden")),
     )
+
+
+# Ek bulk request mein zyada se zyada itne courses (user ke kul courses is se kaafi kam hote hain)
+MAX_VISIBILITY_IDS = 200
+
+
+class CourseUpdate(BaseModel):
+    """PATCH /api/courses/{id}: ek class hide ya unhide (Hide class addition)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    hidden: bool
+
+
+class CourseVisibilityUpdate(BaseModel):
+    """POST /api/courses/visibility: list se kai classes ek saath hide/unhide (Settings ki checkbox list)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    hide: list[str] = Field(default_factory=list, max_length=MAX_VISIBILITY_IDS)
+    show: list[str] = Field(default_factory=list, max_length=MAX_VISIBILITY_IDS)

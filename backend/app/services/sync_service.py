@@ -389,11 +389,12 @@ def sync_user_courses(
     user_id: ObjectId,
     course_ids: list[ObjectId] | None = None,
 ) -> list[CourseSyncResult]:
-    """User ke (ya diye gaye) active courses sync karta hai. Google disconnect ho to kuch nahi (UC-14)."""
+    """User ke (ya diye gaye) active, visible courses sync karta hai. Google disconnect ho to kuch nahi (UC-14)."""
     connection = db.google_connections.find_one({"user_id": user_id}, {"status": 1})
     if connection is None or connection.get("status") == "disconnected":
         return []
-    query: dict = {"user_id": user_id, "status": "active"}
+    # Hide class: hidden courses kabhi sync nahi hote (indexed data rehta hai)
+    query: dict = {"user_id": user_id, "status": "active", "hidden": {"$ne": True}}
     if course_ids is not None:
         query["_id"] = {"$in": course_ids}
     courses = list(db.courses.find(query))
@@ -428,6 +429,7 @@ def run_sync_cycle(db: Database, settings: Settings, google: GoogleClient, store
                 {
                     "user_id": user_id,
                     "status": "active",
+                    "hidden": {"$ne": True},
                     "$or": [{"last_sync_attempt_at": None}, {"last_sync_attempt_at": {"$lte": due_before}}],
                 },
                 {"_id": 1},

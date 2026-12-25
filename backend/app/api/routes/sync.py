@@ -49,6 +49,9 @@ def sync_now(
 ) -> JSONResponse:
     """Manual "Sync now" (decided addition): 5 minute cooldown; sync response ke baad background mein chalti hai."""
     course = course_service.get_owned_course(db, user["_id"], course_id)
+    if course.get("hidden"):
+        # Hide class: hidden course ka sync band hai (Pinecone/Groq kharcha nahi); pehle unhide karna hoga
+        raise AppError(409, "course_hidden", "Unhide this class to update it.")
     connection = db.google_connections.find_one({"user_id": user["_id"]}, {"status": 1})
     if connection is None:
         raise AppError(409, "google_not_connected", "Connect your Google account first.")

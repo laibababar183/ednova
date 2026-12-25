@@ -58,12 +58,51 @@ def import_courses(db: Database, settings: Settings, client: GoogleClient, user_
     return len(seen_ids)
 
 
-def list_user_courses(db: Database, user_id: ObjectId, sync_status: str | None = None) -> list[dict]:
-    """FR-005: sirf isi user ke active courses, naam ke hisaab se; sync_status se filter ho sakta hai."""
+def list_user_courses(
+    db: Database, user_id: ObjectId, sync_status: str | None = None, include_hidden: bool = False
+) -> list[dict]:
+    """FR-005: sirf isi user ke active courses, naam ke hisaab se; sync_status se filter ho sakta hai.
+
+    Hide class (user-approved addition): hidden courses default mein nahi aate (dashboard ki main list,
+    sidebar, extension); `include_hidden=True` par sab aate hain (dashboard ka "Hidden classes", Settings).
+    """
     query: dict = {"user_id": user_id, "status": "active"}
     if sync_status:
         query["sync_status"] = sync_status
+    if not include_hidden:
+        query["hidden"] = {"$ne": True}
     return list(db.courses.find(query).sort("name", 1))
+
+
+def set_course_hidden(db: Database, user_id: ObjectId, course_id: str, hidden: bool) -> dict:
+    """Ek class hide/unhide karta hai; sirf maalik (NFR-05, BR-02). Indexed data nahi mitta.
+
+    Setting isi user ke course record par hai, is liye kisi aur user ko nazar nahi aati.
+    """
+    course = get_owned_course(db, user_id, course_id)
+    _apply_hidden(db, user_id, [course["_id"]], hidden)
+    return db.courses.find_one({"_id": course["_id"]})
+
+
+def set_courses_visibility(db: Database, user_id: ObjectId, hide: list[str], show: list[str]) -> None:
+    """Kai classes ek saath hide/unhide (Settings ki list). Pehle saare IDs check hote hain (NFR-05):
+    ek bhi course is user ka na ho to kuch nahi badalta. Ek hi ID dono liston mein ho to 400.
+    """
+    if set(hide) & set(show):
+        raise AppError(400, "validation_error", "A class cannot be hidden and shown at the same time.")
+    hide_ids = [get_owned_course(db, user_id, cid)["_id"] for cid in hide]
+    show_ids = [get_owned_course(db, user_id, cid)["_id"] for cid in show]
+    _apply_hidden(db, user_id, hide_ids, True)
+    _apply_hidden(db, user_id, show_ids, False)
+
+
+def _apply_hidden(db: Database, user_id: ObjectId, course_ids: list[ObjectId], hidden: bool) -> None:
+    """Courses par `hidden` likhta hai. Hidden course ka sync scheduler chhor deta hai; unhide ke baad wo
+    agle scheduler cycle mein phir sync hota hai (us ka aakhri attempt purana ho chuka ho to foran)."""
+    if not course_ids:
+        return
+    update = {"hidden": True, "hidden_at": utcnow()} if hidden else {"hidden": False, "hidden_at": None}
+    db.courses.update_many({"_id": {"$in": course_ids}, "user_id": user_id}, {"$set": update})
 
 
 def indexed_material_counts(db: Database, course_ids: list[ObjectId]) -> dict[ObjectId, int]:

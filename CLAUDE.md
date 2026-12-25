@@ -133,6 +133,13 @@ Decided:
     - 28 wrong questions: 0 passed. The best score after rewrite was 0.284.
 - LLM: Groq `openai/gpt-oss-120b` (`GROQ_MODEL`, chosen by the user after the live test). Notes/summary context is up to 40,000 characters per call (longer documents are map-reduced); quiz samples of long documents stay at 12,000.
 - Manual "Sync now" (`POST /api/courses/{id}/sync`, 5-min cooldown) is an addition the user approved; it is not in the SRS.
+- Hide class: an SRS addition the user approved (2026-12-26). Classroom's own "hidden classes" are not in the Classroom API (no field for it), and archived classes are already left out because EDNOVA imports only `courseStates=ACTIVE`. So EDNOVA has its own per-user setting, with no new Google scope.
+  - Stored as `hidden` / `hidden_at` on the user's own course record, so no other user sees it; account deletion removes it with the course records. A course refresh from Google keeps it.
+  - `GET /api/courses` leaves hidden courses out by default (sidebar, extension); `?include_hidden=true` returns all with a `hidden` flag (dashboard, Settings, course page).
+  - Owner only (NFR-05): `PATCH /api/courses/{id}` `{hidden}` and `POST /api/courses/visibility` `{hide, show}` (all IDs checked first, nothing changes on any error; the same ID in both lists is 400).
+  - Hidden courses are never synced (scheduler and `sync_user_courses` skip them, "Sync now" is 409 `course_hidden`), and their indexed data stays. After unhide they sync in the next scheduler cycle that finds them due.
+  - Website: tile ⋮ menu "Hide class"; collapsed "Hidden classes (N)" under the tiles with "Unhide"; Settings "Classes on EDNOVA" checkbox list (labels show "Name, Section X" so same-name classes differ) saved in one request. Pages send `notifyCoursesChanged()` (`web/lib/courseEvents.js`) so the sidebar reloads. A hidden course page still opens from its link, marked Hidden.
+  - Extension: hidden courses are not listed; a hidden default course opens the course list and the default is kept.
 - TBD-04 meetings (M-04), decided with the user:
   - Signaling: a FastAPI WebSocket in the same backend (`/ws/meetings/{id}`). It checks the EDNOVA JWT and meeting membership on connect (NFR-05), and host actions (mute, remove, end) are enforced there (BR-06). No third-party signaling service.
   - Topology: mesh peer-to-peer, at most 6 participants per meeting; the 7th gets a clear "meeting is full" error.
