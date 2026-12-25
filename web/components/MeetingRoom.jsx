@@ -262,25 +262,34 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
   // Page chhorne par meeting se nikal jao (peer connections aur camera band)
   useEffect(() => () => clientRef.current?.leave(), []);
 
-  /** Join: media, ICE servers (sirf members ko), phir signaling (FR-014, UC-10). */
+  /** ICE servers (TBD-04): server sirf members ko deta hai; waiting room mein admit se pehle 403. */
+  const fetchRtcConfig = async () =>
+    toRtcConfig(
+      await apiRequest(`/api/meetings/${encodeURIComponent(link)}/ice-servers`),
+    );
+
+  /**
+   * Join: media, ICE servers (sirf members ko), phir signaling (FR-014, UC-10). Waiting room mein ICE
+   * servers abhi nahi milte (waiting_for_host): client intezar karta hai aur admit ke baad laata hai.
+   */
   const join = async () => {
     setPhase({ name: "joining" });
     setMediaNotice(null);
     setShareNotice(null);
     let rtcConfig;
     try {
-      rtcConfig = toRtcConfig(
-        await apiRequest(
-          `/api/meetings/${encodeURIComponent(link)}/ice-servers`,
-        ),
-      );
+      rtcConfig = await fetchRtcConfig();
     } catch (err) {
       if (err.status === 401) {
         onSignedOut();
         return;
       }
-      setPhase({ name: "error", code: err.code, message: err.message });
-      return;
+      if (err.code === "waiting_for_host") {
+        rtcConfig = null;
+      } else {
+        setPhase({ name: "error", code: err.code, message: err.message });
+        return;
+      }
     }
     const { stream, notice } = await getLocalMedia(env.getUserMedia);
     setLocalStream(stream);
@@ -289,6 +298,7 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
       link,
       token: getToken(),
       rtcConfig,
+      loadRtcConfig: fetchRtcConfig,
       localStream: stream,
       captureHandle: captureHandleRef.current,
       onUpdate: (state) => setRoom(state),
@@ -326,11 +336,21 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
     setPhase({ name: "left" });
   };
 
-  /** Host action ka REST call (FR-017, API-12); server host check karta hai (BR-06). */
-  const hostRequest = async (path) => {
+  /** Intezar chhod kar lobby par wapas (waiting room). */
+  const cancelWaiting = () => {
+    clientRef.current?.leave();
+    clientRef.current = null;
+    setLocalStream(null);
+    setRoom(null);
+    setPhase({ name: "lobby" });
+  };
+
+  /** Host action ka REST call (FR-017, API-12, waiting room); server host check karta hai (BR-06). */
+  const hostRequest = async (path, body) => {
     try {
       await apiRequest(`/api/meetings/${encodeURIComponent(link)}${path}`, {
         method: "POST",
+        ...(body && { body }),
       });
       return true;
     } catch (err) {
@@ -349,6 +369,21 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
     hostRequest(
       `/participants/${encodeURIComponent(participant.user_id)}/mute`,
     );
+  };
+
+  /** Host intezar wale ko andar bulata ya mana karta hai (waiting room; server host check, BR-06). */
+  const decideWaiting = (person, action) => {
+    setHostNotice(null);
+    hostRequest(`/waiting/${encodeURIComponent(person.user_id)}/${action}`);
+  };
+
+  /** Host meeting ke dauran waiting room on/off karta hai (off par intezar wale andar aa jate hain). */
+  const toggleWaitingRoom = async () => {
+    setHostNotice(null);
+    const enabled = !meeting.waiting_room;
+    if (await hostRequest("/waiting-room", { enabled })) {
+      setMeeting((current) => ({ ...current, waiting_room: enabled }));
+    }
   };
 
   /** Confirm dialog ka "haan": participant remove ya meeting sab ke liye khatam (FR-017, API-12). */
@@ -485,9 +520,11 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
             <p className="muted">{meeting.course_name}</p>
           </div>
           <p>
-            {count === 0
-              ? "No one is in the meeting yet."
-              : `In the meeting: ${meeting.active_participants.map((p) => p.name).join(", ")}`}
+            {meeting.needs_admission
+              ? "This meeting has a waiting room. The host will let you in."
+              : count === 0
+                ? "No one is in the meeting yet."
+                : `In the meeting: ${meeting.active_participants.map((p) => p.name).join(", ")}`}
           </p>
           {full && (
             <p className="notice warning" role="status">
@@ -509,7 +546,9 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
                 ? "Joining…"
                 : full
                   ? "Try again"
-                  : "Join meeting"}
+                  : meeting.needs_admission
+                    ? "Ask to join"
+                    : "Join meeting"}
             </button>
             <Link href="/dashboard">Back to dashboard</Link>
           </div>
@@ -562,7 +601,34 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
                 Rejoin
               </button>
             )}
+            {room.error.code === "admission_denied" && (
+              <button type="button" onClick={join}>
+                Ask again
+              </button>
+            )}
             <Link href="/dashboard">Back to dashboard</Link>
+          </div>
+        </CenterCard>
+      );
+    }
+    if (room?.status === "waiting") {
+      return (
+        <CenterCard>
+          <div>
+            <h1>{meeting.title}</h1>
+            <p className="muted">{meeting.course_name}</p>
+          </div>
+          <p className="loading" role="status">
+            Asking to be let in…
+          </p>
+          <p className="hint">
+            You&apos;ll join as soon as the host lets you in. Nobody in the
+            meeting can see or hear you yet.
+          </p>
+          <div className="row">
+            <button type="button" className="secondary" onClick={cancelWaiting}>
+              Cancel
+            </button>
           </div>
         </CenterCard>
       );
@@ -575,6 +641,7 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
     const presenter = pickStage(shares, pin);
     const sideShares = shares.filter((sh) => sh !== presenter).reverse();
     const isHost = Boolean(room?.self?.is_host);
+    const waiting = isHost ? room?.waiting || [] : [];
     const hasMic = Boolean(localStream?.getAudioTracks().length);
     const hasCamera = Boolean(localStream?.getVideoTracks().length);
 
@@ -647,6 +714,39 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
         dismiss: () => setShareNotice(null),
       });
     }
+    // Waiting room: host ko "X wants to join" aur Admit/Deny (People panel khula ho to wahi kaafi)
+    if (waiting.length > 0 && panel !== "people") {
+      const [first] = waiting;
+      notices.push({
+        id: "waiting",
+        kind: "warning",
+        text:
+          waiting.length === 1
+            ? `${first.name} wants to join`
+            : `${first.name} and ${waiting.length - 1} more want to join`,
+        actions:
+          waiting.length === 1
+            ? [
+                {
+                  label: "Admit",
+                  aria: `Admit ${first.name}`,
+                  onClick: () => decideWaiting(first, "admit"),
+                },
+                {
+                  label: "Deny",
+                  aria: `Deny ${first.name}`,
+                  onClick: () => decideWaiting(first, "deny"),
+                },
+              ]
+            : [
+                {
+                  label: "View",
+                  aria: "View people waiting",
+                  onClick: () => setPanel("people"),
+                },
+              ],
+      });
+    }
     Object.entries(room?.peerErrors || {}).forEach(([peerId, text]) =>
       notices.push({ id: `peer-${peerId}`, kind: "error", text }),
     );
@@ -663,6 +763,21 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
                   role={n.kind === "error" ? "alert" : "status"}
                 >
                   <p>{n.text}</p>
+                  {n.actions && (
+                    <span className="meet-toast-actions">
+                      {n.actions.map((a) => (
+                        <button
+                          key={a.label}
+                          type="button"
+                          className="secondary"
+                          aria-label={a.aria}
+                          onClick={a.onClick}
+                        >
+                          {a.label}
+                        </button>
+                      ))}
+                    </span>
+                  )}
                   {n.dismiss && (
                     <button
                       type="button"
@@ -736,60 +851,99 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
               </button>
             </div>
             {panel === "people" ? (
-              <ul className="plain-list meet-people" aria-label="Participants">
-                {participants.map((p) => {
-                  const self = p.peer_id === room.selfId;
-                  const micOff = self
-                    ? !room.micOn
-                    : room.peerMedia?.[p.peer_id]?.mic === false;
-                  return (
-                    <li key={p.peer_id} className="row">
-                      <span className="meet-avatar-sm" aria-hidden="true">
-                        {initialOf(p.name)}
-                      </span>
-                      <span className="meet-person">
-                        {p.name}
-                        {self && " (You)"}
-                        {p.is_host && (
-                          <span className="muted meet-role"> · Host</span>
+              <div className="stack meet-people-wrap">
+                {waiting.length > 0 && (
+                  <section aria-label="Waiting to join">
+                    <h3 className="meet-section-title">
+                      Waiting to join ({waiting.length})
+                    </h3>
+                    <ul className="plain-list meet-people">
+                      {waiting.map((w) => (
+                        <li key={w.user_id} className="row">
+                          <span className="meet-avatar-sm" aria-hidden="true">
+                            {initialOf(w.name)}
+                          </span>
+                          <span className="meet-person">{w.name}</span>
+                          <span className="meet-person-actions">
+                            <button
+                              type="button"
+                              aria-label={`Admit ${w.name}`}
+                              onClick={() => decideWaiting(w, "admit")}
+                            >
+                              Admit
+                            </button>
+                            <button
+                              type="button"
+                              className="secondary"
+                              aria-label={`Deny ${w.name}`}
+                              onClick={() => decideWaiting(w, "deny")}
+                            >
+                              Deny
+                            </button>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+                <ul
+                  className="plain-list meet-people"
+                  aria-label="Participants"
+                >
+                  {participants.map((p) => {
+                    const self = p.peer_id === room.selfId;
+                    const micOff = self
+                      ? !room.micOn
+                      : room.peerMedia?.[p.peer_id]?.mic === false;
+                    return (
+                      <li key={p.peer_id} className="row">
+                        <span className="meet-avatar-sm" aria-hidden="true">
+                          {initialOf(p.name)}
+                        </span>
+                        <span className="meet-person">
+                          {p.name}
+                          {self && " (You)"}
+                          {p.is_host && (
+                            <span className="muted meet-role"> · Host</span>
+                          )}
+                        </span>
+                        {micOff && (
+                          <span
+                            className="meet-muted"
+                            role="img"
+                            aria-label={`${p.name} microphone off`}
+                          >
+                            <Icon name="micOff" size={14} />
+                          </span>
                         )}
-                      </span>
-                      {micOff && (
-                        <span
-                          className="meet-muted"
-                          role="img"
-                          aria-label={`${p.name} microphone off`}
-                        >
-                          <Icon name="micOff" size={14} />
-                        </span>
-                      )}
-                      {isHost && !self && (
-                        <span className="meet-person-actions">
-                          <button
-                            type="button"
-                            className="secondary"
-                            aria-label={`Mute ${p.name}`}
-                            disabled={micOff}
-                            onClick={() => muteParticipant(p)}
-                          >
-                            Mute
-                          </button>
-                          <button
-                            type="button"
-                            className="danger"
-                            aria-label={`Remove ${p.name}`}
-                            onClick={() =>
-                              setConfirm({ kind: "remove", participant: p })
-                            }
-                          >
-                            Remove
-                          </button>
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
+                        {isHost && !self && (
+                          <span className="meet-person-actions">
+                            <button
+                              type="button"
+                              className="secondary"
+                              aria-label={`Mute ${p.name}`}
+                              disabled={micOff}
+                              onClick={() => muteParticipant(p)}
+                            >
+                              Mute
+                            </button>
+                            <button
+                              type="button"
+                              className="danger"
+                              aria-label={`Remove ${p.name}`}
+                              onClick={() =>
+                                setConfirm({ kind: "remove", participant: p })
+                              }
+                            >
+                              Remove
+                            </button>
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             ) : (
               <div className="meet-chat">
                 <p className="hint">
@@ -891,7 +1045,11 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
               tooltip="Show everyone"
               pressed={panel === "people"}
               variant={panel === "people" ? "active" : ""}
-              badge={participants.length}
+              badge={
+                waiting.length
+                  ? `${participants.length}+${waiting.length}`
+                  : participants.length
+              }
               onClick={() => togglePanel("people")}
             />
             {isHost ? (
@@ -977,6 +1135,24 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
                     <Icon name="copy" size={16} />
                     {copied ? "Link copied" : "Copy meeting link"}
                   </button>
+                  {isHost && (
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        checked={Boolean(meeting.waiting_room)}
+                        onChange={toggleWaitingRoom}
+                      />
+                      Waiting room
+                    </label>
+                  )}
+                  {isHost && (
+                    <p className="hint">
+                      {meeting.waiting_room
+                        ? "People wait until you let them in."
+                        : "Anyone with the link joins straight away."}
+                    </p>
+                  )}
                 </div>
               )}
             </div>

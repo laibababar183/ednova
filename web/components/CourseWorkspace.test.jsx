@@ -123,12 +123,57 @@ describe("CourseWorkspace (FR-005, UC-04..UC-07)", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Start meeting" }),
     );
+    // Figure 4.14 scene 2: form, waiting room pehle se on
+    const toggle = screen.getByRole("switch", { name: "Enable waiting room" });
+    expect(toggle.checked).toBe(true);
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Create meeting" }));
     await waitFor(() =>
       expect(onOpenMeeting).toHaveBeenCalledWith("LinkTok_123"),
     );
-    expect(calls.find((c) => c.method === "POST").headers.Authorization).toBe(
-      "Bearer jwt-abc",
+    const post = calls.find((c) => c.method === "POST");
+    expect(post.headers.Authorization).toBe("Bearer jwt-abc");
+    expect(post.body).toEqual({ title: null, waiting_room: true });
+  });
+
+  it("sends the title and a waiting room turned off, and Cancel closes the form", async () => {
+    const { calls } = mockFetch(
+      routes({
+        "POST /api/courses/c1/meetings": {
+          status: 201,
+          body: { id: "Lab_3", status: "active" },
+        },
+      }),
     );
+    const onOpenMeeting = vi.fn();
+    render(
+      <CourseWorkspace
+        courseId="c1"
+        onSignedOut={vi.fn()}
+        onOpenMeeting={onOpenMeeting}
+      />,
+    );
+    const start = await screen.findByRole("button", { name: "Start meeting" });
+    fireEvent.click(start);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("form", { name: "Create a meeting" })).toBeNull();
+
+    fireEvent.click(start);
+    fireEvent.change(screen.getByLabelText("Meeting title (optional)"), {
+      target: { value: "  Lab 3 discussion " },
+    });
+    fireEvent.click(
+      screen.getByRole("switch", { name: "Enable waiting room" }),
+    );
+    expect(
+      screen.getByText("Anyone with the link joins straight away."),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create meeting" }));
+    await waitFor(() => expect(onOpenMeeting).toHaveBeenCalledWith("Lab_3"));
+    expect(calls.find((c) => c.method === "POST").body).toEqual({
+      title: "Lab 3 discussion",
+      waiting_room: false,
+    });
   });
 
   it("shows an error with retry and never a link when creation fails (FR-013)", async () => {
@@ -161,6 +206,7 @@ describe("CourseWorkspace (FR-005, UC-04..UC-07)", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Start meeting" }),
     );
+    fireEvent.click(screen.getByRole("button", { name: "Create meeting" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toMatch(/Could not start the meeting/);
     expect(alert.textContent).toMatch(/Too many requests/);

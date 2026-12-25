@@ -1,5 +1,7 @@
 // M-04 meeting client (TBD-04): FastAPI WebSocket signaling + mesh WebRTC (max 6 participants).
 // FR-014 join, FR-015 camera/mic/screen share, FR-016 participant list, chat over data channels, errors.
+// Waiting room (SRS se addition, user ki manzoori se): host admit kare tab tak sirf "waiting" halat; ICE
+// servers admit ke baad hi laaye jate hain (server us se pehle 403 deta hai).
 // WebSocket aur RTCPeerConnection factories inject hoti hain takay tests mein fakes chal sakein.
 import { API_URL } from "./config";
 
@@ -10,12 +12,14 @@ export const SCREEN_UNSUPPORTED =
   "Screen sharing is not supported on this device.";
 const CONNECTION_LOST =
   "Connection to the meeting was lost. Check your internet and rejoin.";
+const ADMIT_FAILED = "Could not join the meeting. Please try again.";
 
 // Server ke close codes (backend app/services/signaling.py CLOSE_CODES) ke saaf messages (FR-014, UC-10)
 const CLOSE_MESSAGES = {
   4401: "Your session expired. Please sign in again.",
   4403: "You were removed from this meeting.",
   4404: "This meeting link is not valid. Check the link and try again.",
+  4406: "The host didn't let you in.",
   4409: "You joined this meeting from another tab.",
   4410: "This meeting has ended.",
   4429: "This meeting is full. Please try again later.",
@@ -79,6 +83,7 @@ export class MeetingClient {
     link,
     token,
     rtcConfig = { iceServers: [] },
+    loadRtcConfig = null,
     localStream = null,
     captureHandle = null,
     onUpdate = () => {},
@@ -87,7 +92,10 @@ export class MeetingClient {
   }) {
     this.link = link;
     this.token = token;
+    // null = abhi ICE servers nahi (waiting room); admit ke baad loadRtcConfig() se aate hain
     this.rtcConfig = rtcConfig;
+    this.loadRtcConfig = loadRtcConfig;
+    this.held = null; // ICE aane tak server ke messages yahan rukte hain
     this.localStream = localStream;
     this.captureHandle = captureHandle;
     this.onUpdate = onUpdate;
@@ -115,6 +123,7 @@ export class MeetingClient {
       selfCapture: false,
       screenStartedAt: null,
       mutedByHostCount: 0,
+      waiting: [], // sirf host ko: waiting room mein kaun hai [{ user_id, name }]
     };
   }
 
@@ -211,7 +220,7 @@ export class MeetingClient {
     }
   }
 
-  /** Server ka har message. */
+  /** Server ka har message (ICE servers aa rahe hon to tarteeb se rok kar baad mein). */
   handleMessage(raw) {
     let message;
     try {
@@ -219,7 +228,32 @@ export class MeetingClient {
     } catch {
       return;
     }
-    if (message.type === "welcome") {
+    if (this.held) {
+      this.held.push(message);
+      return;
+    }
+    if (message.type === "welcome" && !this.rtcConfig) {
+      // Waiting room beech mein band hua: andar aa gaye lekin ICE servers abhi nahi, pehle laao
+      this.held = [message];
+      this.ensureRtcConfig().then((ok) => {
+        const held = this.held || [];
+        this.held = null;
+        if (ok) held.forEach((m) => this.dispatch(m));
+      });
+      return;
+    }
+    this.dispatch(message);
+  }
+
+  /** Ek server message ka kaam. */
+  dispatch(message) {
+    if (message.type === "waiting") {
+      this.update({ status: "waiting" });
+    } else if (message.type === "admitted") {
+      this.handleAdmitted();
+    } else if (message.type === "waiting_list") {
+      this.update({ waiting: message.waiting || [] });
+    } else if (message.type === "welcome") {
       this.update({
         status: "joined",
         selfId: message.peer_id,
@@ -274,6 +308,31 @@ export class MeetingClient {
       status: "closed",
       error: { code: "meeting_removed", message: CLOSE_MESSAGES[4403] },
     });
+  }
+
+  /**
+   * ICE servers laata hai agar abhi nahi (waiting room). Na mil saken to saaf error ke saath socket band;
+   * true jab RTCPeerConnection ke liye config tayyar ho.
+   */
+  async ensureRtcConfig() {
+    if (this.rtcConfig) return true;
+    try {
+      this.rtcConfig = await this.loadRtcConfig();
+      return true;
+    } catch (err) {
+      this.serverError = {
+        code: err?.status === 401 ? "unauthorized" : "connection_lost",
+        message: err?.status === 401 ? CLOSE_MESSAGES[4401] : ADMIT_FAILED,
+      };
+      if (this.ws && this.ws.readyState <= 1) this.ws.close(1000);
+      return false;
+    }
+  }
+
+  /** Host ne andar bulaya: ab ICE servers milte hain; laa kar server ko "ready" (phir welcome aata hai). */
+  async handleAdmitted() {
+    this.update({ status: "connecting" });
+    if (await this.ensureRtcConfig()) this.send({ type: "ready" });
   }
 
   /**
@@ -765,6 +824,7 @@ function closeCodeFor(code) {
     unauthorized: 4401,
     meeting_removed: 4403,
     meeting_not_found: 4404,
+    admission_denied: 4406,
     replaced: 4409,
     meeting_ended: 4410,
     meeting_full: 4429,

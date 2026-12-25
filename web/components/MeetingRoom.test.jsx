@@ -1375,3 +1375,239 @@ describe("MeetingRoom helpers", () => {
     expect(initialOf("")).toBe("?");
   });
 });
+
+const WAITING_MEETING = {
+  ...MEETING,
+  waiting_room: true,
+  needs_admission: true,
+};
+const ICE_OK = {
+  body: {
+    ice_servers: [
+      { urls: ["turn:turn.example.com"], username: "u", credential: "c" },
+    ],
+    turn_configured: true,
+  },
+};
+const NOT_YET = {
+  status: 403,
+  body: {
+    error: "waiting_for_host",
+    message: "The host hasn't let you in yet.",
+  },
+};
+
+/** Waiting room wali meeting: ICE servers admit (`admitted.value`) se pehle 403. */
+function waitingRoutes(admitted) {
+  return routes({
+    [`GET /api/meetings/${LINK}`]: { body: WAITING_MEETING },
+    [`GET /api/meetings/${LINK}/ice-servers`]: () =>
+      admitted.value ? ICE_OK : NOT_YET,
+  });
+}
+
+/** Lobby se "Ask to join", socket khulta hai aur server "waiting" kehta hai. */
+async function askToJoin(created) {
+  fireEvent.click(await screen.findByRole("button", { name: "Ask to join" }));
+  await waitFor(() => expect(created.sockets).toHaveLength(1));
+  const socket = created.sockets[0];
+  await act(async () => {
+    socket.open();
+    socket.receive({ type: "waiting" });
+    await flush();
+  });
+  return socket;
+}
+
+describe("MeetingRoom waiting room (user-approved addition)", () => {
+  it("asks to join, waits without any meeting data, then joins once the host admits", async () => {
+    const admitted = { value: false };
+    const { calls } = mockFetch(waitingRoutes(admitted));
+    const { created } = renderRoom();
+    expect(
+      await screen.findByText(
+        "This meeting has a waiting room. The host will let you in.",
+      ),
+    ).toBeTruthy();
+    const socket = await askToJoin(created);
+
+    expect(screen.getByRole("status").textContent).toMatch(
+      /Asking to be let in/,
+    );
+    expect(created.pcs).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Participants" })).toBeNull();
+    expect(screen.queryByLabelText("Chat message")).toBeNull();
+    expect(socket.sent.map((m) => m.type)).toEqual(["auth"]);
+
+    admitted.value = true;
+    await act(async () => {
+      socket.receive({ type: "admitted" });
+      await flush();
+    });
+    expect(socket.sent.at(-1)).toEqual({ type: "ready" });
+    const iceCalls = calls.filter((c) => c.path.endsWith("/ice-servers"));
+    expect(iceCalls).toHaveLength(2); // pehli dafa 403, admit ke baad 200
+    await act(async () => {
+      socket.receive({
+        type: "welcome",
+        peer_id: ME.peer_id,
+        you: ME,
+        peers: [HOST],
+      });
+      await flush();
+    });
+    expect(btn("Participants")).toBeTruthy();
+    expect(created.pcs[0].config.iceServers[0].credential).toBe("c");
+  });
+
+  it("shows the host's no with an Ask again button that asks again", async () => {
+    mockFetch(waitingRoutes({ value: false }));
+    const { created } = renderRoom();
+    const socket = await askToJoin(created);
+    await act(async () => {
+      socket.receive({
+        type: "error",
+        code: "admission_denied",
+        message: "The host didn't let you in.",
+      });
+      socket.serverClose(4406);
+      await flush();
+    });
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /The host didn't let you in/,
+    );
+    expect(screen.queryByRole("button", { name: "Rejoin" })).toBeNull();
+    fireEvent.click(btn("Ask again"));
+    await waitFor(() => expect(created.sockets).toHaveLength(2));
+  });
+
+  it("Cancel while waiting goes back to the lobby and turns the camera off", async () => {
+    mockFetch(waitingRoutes({ value: false }));
+    const stream = cameraStream();
+    const { created } = renderRoom({ getUserMedia: vi.fn(async () => stream) });
+    const socket = await askToJoin(created);
+    fireEvent.click(btn("Cancel"));
+    expect(
+      await screen.findByRole("button", { name: "Ask to join" }),
+    ).toBeTruthy();
+    expect(socket.closedWith).toBe(1000);
+    expect(stream.getTracks().every((t) => t.stopped)).toBe(true);
+  });
+
+  it("the host sees who is waiting and can admit or deny from the notice", async () => {
+    const waitingUrl = (id, kind) =>
+      `POST /api/meetings/${LINK}/waiting/${id}/${kind}`;
+    const { socket, calls } = await joinAsHost({
+      [waitingUrl("u5", "admit")]: {
+        body: { user_id: "u5", action: "admitted" },
+      },
+      [waitingUrl("u5", "deny")]: { body: { user_id: "u5", action: "denied" } },
+    });
+    await act(async () => {
+      socket.receive({
+        type: "waiting_list",
+        waiting: [{ user_id: "u5", name: "Zara" }],
+      });
+      await flush();
+    });
+    expect(screen.getByText("Zara wants to join")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(btn("Admit Zara"));
+    });
+    await act(async () => {
+      fireEvent.click(btn("Deny Zara"));
+    });
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual(
+      [
+        `/api/meetings/${LINK}/waiting/u5/admit`,
+        `/api/meetings/${LINK}/waiting/u5/deny`,
+      ],
+    );
+    await act(async () => {
+      socket.receive({ type: "waiting_list", waiting: [] });
+      await flush();
+    });
+    expect(screen.queryByText("Zara wants to join")).toBeNull();
+  });
+
+  it("with several people waiting the host opens the list in the people panel", async () => {
+    const { socket } = await joinAsHost({
+      [`POST /api/meetings/${LINK}/waiting/u6/admit`]: {
+        status: 409,
+        body: {
+          error: "meeting_full",
+          message:
+            "The meeting is full. Someone has to leave before you can let more people in.",
+        },
+      },
+    });
+    await act(async () => {
+      socket.receive({
+        type: "waiting_list",
+        waiting: [
+          { user_id: "u5", name: "Zara" },
+          { user_id: "u6", name: "Hassan" },
+        ],
+      });
+      await flush();
+    });
+    expect(screen.getByText("Zara and 1 more want to join")).toBeTruthy();
+    expect(btn("Participants").textContent).toMatch("3+2");
+    fireEvent.click(btn("View people waiting"));
+    const section = screen.getByRole("region", { name: "Waiting to join" });
+    expect(section.textContent).toMatch(/Waiting to join \(2\)/);
+    expect(section.textContent).toMatch(/Hassan/);
+    // panel khula ho to notice nahi (wahi buttons panel mein)
+    expect(screen.queryByText("Zara and 1 more want to join")).toBeNull();
+    await act(async () => {
+      fireEvent.click(btn("Admit Hassan"));
+    });
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /The meeting is full/,
+    );
+  });
+
+  it("only the host can turn the waiting room off and on from meeting details", async () => {
+    const { calls } = await joinAsHost({
+      [`GET /api/meetings/${LINK}`]: {
+        body: {
+          ...MEETING,
+          is_host: true,
+          waiting_room: true,
+          needs_admission: false,
+        },
+      },
+      [`POST /api/meetings/${LINK}/waiting-room`]: (body) => ({
+        body: { waiting_room: body.enabled, admitted: 0 },
+      }),
+    });
+    fireEvent.click(btn("Meeting details"));
+    const toggle = screen.getByRole("switch", { name: "Waiting room" });
+    expect(toggle.checked).toBe(true);
+    await act(async () => {
+      fireEvent.click(toggle);
+    });
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual(
+      [{ enabled: false }],
+    );
+    expect(screen.getByRole("switch", { name: "Waiting room" }).checked).toBe(
+      false,
+    );
+    expect(
+      screen.getByText("Anyone with the link joins straight away."),
+    ).toBeTruthy();
+    cleanup();
+
+    mockFetch(
+      routes({
+        [`GET /api/meetings/${LINK}`]: {
+          body: { ...MEETING, waiting_room: true },
+        },
+      }),
+    );
+    const { created } = renderRoom();
+    await joinWith(created, [HOST]);
+    fireEvent.click(btn("Meeting details"));
+    expect(screen.queryByRole("switch", { name: "Waiting room" })).toBeNull();
+  });
+});

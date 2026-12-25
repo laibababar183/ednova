@@ -607,7 +607,7 @@ button.meet-stop-present {
 .meet-toast {
   display: flex;
   flex-direction: row;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-2);
   box-shadow: var(--shadow-md);
 }
@@ -664,7 +664,27 @@ button.meet-stop-present {
   gap: var(--space-1);
 }
 
+/* Waiting room: host ke toast mein Admit/Deny, People panel mein "Waiting to join" hissa */
+.meet-toast-actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+}
+
+.meet-people-wrap {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.meet-section-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--color-muted);
+}
+
 .meet-person-actions button,
+.meet-toast-actions button,
 .meet-leave-menu button {
   min-height: 0;
   padding: var(--space-1) var(--space-2);

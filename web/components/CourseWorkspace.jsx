@@ -7,6 +7,9 @@ import NotesPanel from "@/components/NotesPanel";
 import QuizPanel from "@/components/QuizPanel";
 import { apiRequest } from "@/lib/api";
 
+// Backend MeetingCreate.title ki hadd (MAX_TITLE_CHARS)
+const MAX_MEETING_TITLE = 120;
+
 const TABS = [
   ["chat", "Chat"],
   ["quiz", "Quiz"],
@@ -17,7 +20,9 @@ const TABS = [
  * Selected course ka page (FR-005: course selection identifies the active course; UC-04..UC-07).
  * Course ka naam aur last sync (UC-04 assumption) dikhata hai, aur Chat / Quiz / Notes tabs.
  * Course is user ka na ho to backend 403 deta hai aur page error dikhata hai (NFR-05).
- * "Start meeting" (FR-013, API-10) meeting banata hai aur `onOpenMeeting(linkToken)` se room kholta hai.
+ * "Start meeting" (FR-013, API-10) chhota form kholta hai (Figure 4.14 scene 2): optional title aur
+ * "Enable waiting room" (pehle se on; waiting room SRS se addition, user ki manzoori se). "Create meeting"
+ * meeting banata hai aur `onOpenMeeting(linkToken)` se room kholta hai.
  */
 export default function CourseWorkspace({
   courseId,
@@ -27,14 +32,17 @@ export default function CourseWorkspace({
   const [state, setState] = useState({ status: "loading" });
   const [tab, setTab] = useState("chat");
   const [meetingState, setMeetingState] = useState({ status: "idle" });
+  const [meetingForm, setMeetingForm] = useState(null); // null | { title, waitingRoom }
 
   /** FR-013: meeting banao; fail ho (error, 429) to error aur retry, koi link nahi dikhta. */
-  const startMeeting = async () => {
+  const startMeeting = async (event) => {
+    event?.preventDefault();
     setMeetingState({ status: "creating" });
     try {
+      const title = meetingForm.title.trim();
       const meeting = await apiRequest(`/api/courses/${courseId}/meetings`, {
         method: "POST",
-        body: {},
+        body: { title: title || null, waiting_room: meetingForm.waitingRoom },
       });
       setMeetingState({ status: "idle" });
       onOpenMeeting(meeting.id);
@@ -106,14 +114,76 @@ export default function CourseWorkspace({
         <div className="row">
           <button
             type="button"
-            onClick={startMeeting}
-            disabled={meetingState.status === "creating"}
+            onClick={() =>
+              setMeetingForm(
+                (current) => current || { title: "", waitingRoom: true },
+              )
+            }
+            disabled={Boolean(meetingForm)}
           >
-            {meetingState.status === "creating" ? "Starting…" : "Start meeting"}
+            Start meeting
           </button>
           <Link href="/dashboard">Back to dashboard</Link>
         </div>
       </div>
+
+      {meetingForm && (
+        <form
+          className="card stack"
+          aria-label="Create a meeting"
+          onSubmit={startMeeting}
+        >
+          <h2>Create a meeting</h2>
+          <div className="field">
+            <label htmlFor="meeting-title">Meeting title (optional)</label>
+            <input
+              id="meeting-title"
+              value={meetingForm.title}
+              maxLength={MAX_MEETING_TITLE}
+              placeholder={`${course.name} meeting`}
+              onChange={(e) =>
+                setMeetingForm({ ...meetingForm, title: e.target.value })
+              }
+            />
+          </div>
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={meetingForm.waitingRoom}
+              onChange={(e) =>
+                setMeetingForm({
+                  ...meetingForm,
+                  waitingRoom: e.target.checked,
+                })
+              }
+            />
+            Enable waiting room
+          </label>
+          <p className="hint">
+            {meetingForm.waitingRoom
+              ? "People wait until you let them in."
+              : "Anyone with the link joins straight away."}
+          </p>
+          <div className="row">
+            <button type="submit" disabled={meetingState.status === "creating"}>
+              {meetingState.status === "creating"
+                ? "Creating…"
+                : "Create meeting"}
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setMeetingForm(null);
+                setMeetingState({ status: "idle" });
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
 
       {meetingState.status === "error" && (
         <div className="notice error" role="alert">

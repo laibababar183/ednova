@@ -32,7 +32,12 @@ const OTHER = {
 const clock = { t: 1_000_000 };
 
 /** Client + fakes; `welcome` diya ho to joined state tak le jata hai. */
-async function setup({ localStream = cameraStream(), peers } = {}) {
+async function setup({
+  localStream = cameraStream(),
+  peers,
+  rtcConfig = { iceServers: [{ urls: ["stun:stun.example.com"] }] },
+  loadRtcConfig = null,
+} = {}) {
   clock.t = 1_000_000;
   const factories = fakeFactories();
   const updates = [];
@@ -40,7 +45,8 @@ async function setup({ localStream = cameraStream(), peers } = {}) {
     link: "abc_DEF-123",
     token: "jwt-abc",
     apiUrl: "https://api.example.com",
-    rtcConfig: { iceServers: [{ urls: ["stun:stun.example.com"] }] },
+    rtcConfig,
+    loadRtcConfig,
     localStream,
     onUpdate: (s) => updates.push(s),
     now: () => clock.t,
@@ -355,6 +361,116 @@ describe("MeetingClient host actions on me (FR-017)", () => {
     });
     expect(pcs[0].closed).toBe(true);
     expect(stream.getTracks().every((t) => t.stopped)).toBe(true);
+  });
+});
+
+describe("MeetingClient waiting room (user-approved addition)", () => {
+  const TURN = {
+    iceServers: [{ urls: ["turn:t"], username: "u", credential: "c" }],
+  };
+
+  it("waits with no ICE servers, loads them only after the host admits, then says ready", async () => {
+    let loads = 0;
+    const { client, socket, pcs } = await setup({
+      rtcConfig: null,
+      loadRtcConfig: async () => {
+        loads += 1;
+        return TURN;
+      },
+    });
+    socket.receive({ type: "waiting" });
+    expect(client.state.status).toBe("waiting");
+    expect(loads).toBe(0);
+    expect(socket.sent.map((m) => m.type)).toEqual(["auth"]);
+
+    socket.receive({ type: "admitted" });
+    await flush();
+    expect(loads).toBe(1);
+    expect(socket.sent.at(-1)).toEqual({ type: "ready" });
+    socket.receive({
+      type: "welcome",
+      peer_id: ME.peer_id,
+      you: ME,
+      peers: [HOST],
+    });
+    await flush();
+    expect(client.state.status).toBe("joined");
+    expect(pcs[0].config).toEqual(TURN);
+  });
+
+  it("if the ICE servers can't be loaded after admit, it closes with a clear error and no ready", async () => {
+    const stream = cameraStream();
+    const { client, socket } = await setup({
+      localStream: stream,
+      rtcConfig: null,
+      loadRtcConfig: async () => {
+        throw Object.assign(new Error("x"), { status: 500 });
+      },
+    });
+    socket.receive({ type: "waiting" });
+    socket.receive({ type: "admitted" });
+    await flush();
+    expect(socket.sent.some((m) => m.type === "ready")).toBe(false);
+    expect(socket.closedWith).toBe(1000);
+    expect(client.state.error).toEqual({
+      code: "connection_lost",
+      message: "Could not join the meeting. Please try again.",
+    });
+    expect(stream.getTracks().every((t) => t.stopped)).toBe(true);
+  });
+
+  it("a denied request closes with the host's answer", async () => {
+    const { client, socket } = await setup({ rtcConfig: null });
+    socket.receive({ type: "waiting" });
+    socket.receive({
+      type: "error",
+      code: "admission_denied",
+      message: "The host didn't let you in.",
+    });
+    socket.serverClose(4406);
+    expect(client.state.error).toEqual({
+      code: "admission_denied",
+      message: "The host didn't let you in.",
+    });
+  });
+
+  it("if the waiting room was turned off before I connected, it loads ICE first and keeps message order", async () => {
+    let release;
+    const { client, socket, pcs } = await setup({
+      rtcConfig: null,
+      loadRtcConfig: () =>
+        new Promise((resolve) => {
+          release = () => resolve(TURN);
+        }),
+    });
+    socket.receive({
+      type: "welcome",
+      peer_id: ME.peer_id,
+      you: ME,
+      peers: [HOST],
+    });
+    socket.receive({ type: "peer_joined", peer: OTHER });
+    expect(client.state.status).toBe("connecting");
+    expect(pcs).toHaveLength(0);
+    release();
+    await flush();
+    expect(client.state.participants.map((p) => p.name)).toEqual([
+      "Sara",
+      "Host Ali",
+      "Bilal",
+    ]);
+    expect(pcs.map((pc) => pc.config)).toEqual([TURN, TURN]);
+  });
+
+  it("the host gets the live waiting list", async () => {
+    const { client, socket } = await setup({ peers: [] });
+    socket.receive({
+      type: "waiting_list",
+      waiting: [{ user_id: "u3", name: "Bilal" }],
+    });
+    expect(client.state.waiting).toEqual([{ user_id: "u3", name: "Bilal" }]);
+    socket.receive({ type: "waiting_list", waiting: [] });
+    expect(client.state.waiting).toEqual([]);
   });
 });
 
