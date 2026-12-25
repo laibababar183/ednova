@@ -9,6 +9,7 @@ import {
 import {
   MAX_CHAT_CHARS,
   MeetingClient,
+  isSelfCapture,
   signalingUrl,
   toRtcConfig,
 } from "./meetingClient";
@@ -27,8 +28,12 @@ const OTHER = {
   is_host: false,
 };
 
+/** Test ki ghari (ms): share ka `age` aur shuru hone ka waqt isi se. */
+const clock = { t: 1_000_000 };
+
 /** Client + fakes; `welcome` diya ho to joined state tak le jata hai. */
 async function setup({ localStream = cameraStream(), peers } = {}) {
+  clock.t = 1_000_000;
   const factories = fakeFactories();
   const updates = [];
   const client = new MeetingClient({
@@ -38,6 +43,7 @@ async function setup({ localStream = cameraStream(), peers } = {}) {
     rtcConfig: { iceServers: [{ urls: ["stun:stun.example.com"] }] },
     localStream,
     onUpdate: (s) => updates.push(s),
+    now: () => clock.t,
     ...factories,
   });
   client.connect();
@@ -418,14 +424,22 @@ describe("MeetingClient screen-share and media state over signaling (FR-015, FR-
         type: "signal",
         to: "p-host",
         data: {
-          media: { mic: true, camera: true, screen: { on: true, mid: "2" } },
+          media: {
+            mic: true,
+            camera: true,
+            screen: { on: true, mid: "2", age: 0 },
+          },
         },
       },
       {
         type: "signal",
         to: "p-other",
         data: {
-          media: { mic: true, camera: true, screen: { on: true, mid: "2" } },
+          media: {
+            mic: true,
+            camera: true,
+            screen: { on: true, mid: "2", age: 0 },
+          },
         },
       },
     ]);
@@ -470,7 +484,11 @@ describe("MeetingClient screen-share and media state over signaling (FR-015, FR-
       type: "signal",
       to: "p-other",
       data: {
-        media: { mic: true, camera: true, screen: { on: true, mid: "2" } },
+        media: {
+          mic: true,
+          camera: true,
+          screen: { on: true, mid: "2", age: 0 },
+        },
       },
     });
   });
@@ -481,6 +499,7 @@ describe("MeetingClient screen-share and media state over signaling (FR-015, FR-
     expect(socket.sent[offerAt + 1].data.media.screen).toEqual({
       on: false,
       mid: "2",
+      age: null,
     });
   });
 
@@ -511,6 +530,8 @@ describe("MeetingClient screen-share and media state over signaling (FR-015, FR-
       camera: false,
       screen: true,
       screenMid: "2",
+      // age nahi bheja: abhi shuru hui maani jati hai
+      screenStartedAt: 1_000_000,
     });
     socket.receive({
       type: "signal",
@@ -523,6 +544,64 @@ describe("MeetingClient screen-share and media state over signaling (FR-015, FR-
     expect(client.state.peerMedia["p-host"].screen).toBe(false);
     // media message se koi naya peer connection nahi banta
     expect(pcs).toHaveLength(1);
+  });
+
+  it("sends how long my share has been running so late joiners can order shares", async () => {
+    const { client, socket } = await setup({ peers: [] });
+    client.startScreenShare(new FakeStream([new FakeTrack("video", "screen")]));
+    expect(client.state.screenStartedAt).toBe(1_000_000);
+    clock.t += 42_000;
+    socket.receive({ type: "peer_joined", peer: OTHER });
+    socket.receive({
+      type: "signal",
+      from: "p-other",
+      data: { sdp: { type: "offer", sdp: "v=0 offer" } },
+    });
+    await flush();
+    expect(mediaSent(socket).at(-1).data.media.screen).toEqual({
+      on: true,
+      mid: "2",
+      age: 42_000,
+    });
+    client.stopScreenShare();
+    expect(client.state.screenStartedAt).toBeNull();
+    expect(mediaSent(socket).at(-1).data.media.screen.age).toBeNull();
+  });
+
+  it("works out when a remote share started from its age, and keeps it while only mic/camera change", async () => {
+    const { client, socket } = await setup({ peers: [HOST, OTHER] });
+    const media = (from, screen, extra = {}) =>
+      socket.receive({
+        type: "signal",
+        from,
+        data: { media: { mic: true, camera: true, screen, ...extra } },
+      });
+    clock.t = 2_000_000;
+    // host 30s se share kar raha tha (meri ghari kuch bhi ho), Bilal abhi shuru kar raha hai
+    media("p-host", { on: true, mid: "2", age: 30_000 });
+    media("p-other", { on: true, mid: "2", age: 0 });
+    await flush();
+    expect(client.state.peerMedia["p-host"].screenStartedAt).toBe(1_970_000);
+    expect(client.state.peerMedia["p-other"].screenStartedAt).toBe(2_000_000);
+
+    clock.t = 2_005_000;
+    media("p-host", { on: true, mid: "2", age: 35_100 }, { mic: false });
+    await flush();
+    expect(client.state.peerMedia["p-host"].screenStartedAt).toBe(1_970_000);
+
+    // band, phir dobara shuru: nayi share
+    media("p-host", { on: false, mid: "2", age: null });
+    await flush();
+    expect(client.state.peerMedia["p-host"].screenStartedAt).toBeNull();
+    clock.t = 2_010_000;
+    media("p-host", { on: true, mid: "2", age: 0 });
+    await flush();
+    expect(client.state.peerMedia["p-host"].screenStartedAt).toBe(2_010_000);
+    // ghalat age (manfi ya text) par abhi ka waqt
+    media("p-other", { on: false, mid: "2" });
+    media("p-other", { on: true, mid: "2", age: -5 });
+    await flush();
+    expect(client.state.peerMedia["p-other"].screenStartedAt).toBe(2_010_000);
   });
 
   it("ignores media state from someone who is not in the meeting and clears it when they leave", async () => {
@@ -543,6 +622,50 @@ describe("MeetingClient screen-share and media state over signaling (FR-015, FR-
     socket.receive({ type: "peer_left", peer_id: "p-host" });
     expect(client.state.peerMedia["p-host"]).toBeUndefined();
     expect(client.state.remoteScreens["p-host"]).toBeUndefined();
+  });
+});
+
+/** Screen track jis ka Capture Handle (Chrome) diya gaya handle lauta hai. */
+function capturedTrack(handle) {
+  const track = new FakeTrack("video", "screen");
+  track.getCaptureHandle = () => (handle ? { handle, origin: "" } : null);
+  return track;
+}
+
+describe("MeetingClient sharing this same tab (FR-015, mirror-in-mirror)", () => {
+  it("recognises its own tab only by the matching capture handle", () => {
+    expect(isSelfCapture(capturedTrack("h-1"), "h-1")).toBe(true);
+    expect(isSelfCapture(capturedTrack("other-tab"), "h-1")).toBe(false);
+    expect(isSelfCapture(capturedTrack(null), "h-1")).toBe(false);
+    // API na ho ya handle set na hua ho to preview hi dikhta hai
+    expect(isSelfCapture(new FakeTrack("video"), "h-1")).toBe(false);
+    expect(isSelfCapture(capturedTrack("h-1"), null)).toBe(false);
+  });
+
+  it("marks selfCapture while this tab is shared, follows a surface switch and resets on stop", async () => {
+    const { client, socket } = await setup({ peers: [HOST] });
+    client.captureHandle = "h-1";
+    const track = capturedTrack("h-1");
+    client.startScreenShare(new FakeStream([track]));
+    expect(client.state.selfCapture).toBe(true);
+    // doosron ko screen share ka "on" phir bhi jata hai
+    expect(mediaSent(socket).at(-1).data.media.screen.on).toBe(true);
+
+    // "Share this tab instead" se doosra tab chuna
+    track.getCaptureHandle = () => ({ handle: "other-tab", origin: "" });
+    track.oncapturehandlechange();
+    expect(client.state.selfCapture).toBe(false);
+
+    track.endFromBrowser();
+    expect(client.state).toMatchObject({ sharing: false, selfCapture: false });
+    expect(track.oncapturehandlechange).toBeNull();
+  });
+
+  it("a different tab or window is not selfCapture", async () => {
+    const { client } = await setup({ peers: [HOST] });
+    client.captureHandle = "h-1";
+    client.startScreenShare(new FakeStream([capturedTrack("other-tab")]));
+    expect(client.state).toMatchObject({ sharing: true, selfCapture: false });
   });
 });
 

@@ -45,24 +45,41 @@ function browserFactories() {
     createMediaStream: (tracks = []) => new MediaStream(tracks),
     createAudioContext:
       typeof AudioContext !== "undefined" ? () => new AudioContext() : null,
+    now: () => Date.now(),
   };
 }
 
 /**
  * Ek meeting session. `onUpdate(snapshot)` har tabdeeli par call hota hai:
  * { status: connecting|joined|closed, selfId, participants, remoteStreams, remoteScreens, peerMedia,
- *   speaking, messages, error, peerErrors, micOn, cameraOn, sharing, screenStream }
+ *   speaking, messages, error, peerErrors, micOn, cameraOn, sharing, screenStream, selfCapture }
+ * `selfCapture`: presenter isi meeting tab ko share kar raha hai (preview ki jagah card, FR-015).
+ * Kai log ek saath share kar sakte hain; stage par sab se nayi share aati hai. Is liye har share ka shuru
+ * hone ka waqt rakha jata hai: apna `screenStartedAt`, aur remote ka `peerMedia[id].screenStartedAt`.
+ * Message mein `screen.age` (share kitni der se chal rahi, ms) jata hai; lene wala apni ghari par
+ * `abhi - age` nikalta hai, takay alag devices ki ghariyon ka farq aur late join tarteeb na bigaaden.
  * Har connection mein teen transceivers (m-line order): audio, camera video, screen video. Screen ka apna
  * transceiver hai takay present karte waqt camera bhi chalta rahe aur dobara negotiation na ho.
  * Mic/camera aur screen share ki halat maujooda `signal` relay se jati hai: data.media =
- * { mic, camera, screen: { on, mid } } (server sender ka peer_id khud lagata hai; backend nahi badla).
+ * { mic, camera, screen: { on, mid, age } } (server sender ka peer_id khud lagata hai; backend nahi badla).
  */
+/**
+ * Kya ye screen-share track isi meeting tab ka hai? (FR-015: mirror-in-mirror se bachao.) Room khulte
+ * waqt tab apna random capture handle set karta hai (Capture Handle API); shared track ka handle wahi ho
+ * to presenter isi tab ko share kar raha hai. API na ho to false (preview dikhta hai).
+ */
+export function isSelfCapture(track, handle) {
+  if (!handle || typeof track?.getCaptureHandle !== "function") return false;
+  return track.getCaptureHandle()?.handle === handle;
+}
+
 export class MeetingClient {
   constructor({
     link,
     token,
     rtcConfig = { iceServers: [] },
     localStream = null,
+    captureHandle = null,
     onUpdate = () => {},
     apiUrl = API_URL,
     ...factories
@@ -71,6 +88,7 @@ export class MeetingClient {
     this.token = token;
     this.rtcConfig = rtcConfig;
     this.localStream = localStream;
+    this.captureHandle = captureHandle;
     this.onUpdate = onUpdate;
     this.apiUrl = apiUrl;
     this.f = { ...browserFactories(), ...factories };
@@ -93,6 +111,8 @@ export class MeetingClient {
       cameraOn: this.trackEnabled("video"),
       sharing: false,
       screenStream: null,
+      selfCapture: false,
+      screenStartedAt: null,
     };
   }
 
@@ -138,7 +158,14 @@ export class MeetingClient {
     return {
       mic: this.state.micOn,
       camera: this.state.cameraOn,
-      screen: { on: Boolean(this.screenStream), mid: this.screenMid(pc) },
+      screen: {
+        on: Boolean(this.screenStream),
+        mid: this.screenMid(pc),
+        // kitni der se share chal rahi (stage par sab se nayi share chunne ke liye)
+        age: this.screenStream
+          ? Math.max(0, this.f.now() - this.state.screenStartedAt)
+          : null,
+      },
     };
   }
 
@@ -382,14 +409,25 @@ export class MeetingClient {
     if (!this.state.participants.some((p) => p.peer_id === peerId)) return;
     const screen =
       media.screen && typeof media.screen === "object" ? media.screen : {};
+    const on = screen.on === true;
+    const before = this.state.peerMedia[peerId];
+    let screenStartedAt = null;
+    if (on && before?.screen && before.screenStartedAt != null) {
+      // wahi share chal rahi (sirf mic/camera badla): tarteeb na badle
+      screenStartedAt = before.screenStartedAt;
+    } else if (on) {
+      const age = Number.isFinite(screen.age) ? Math.max(0, screen.age) : 0;
+      screenStartedAt = this.f.now() - age;
+    }
     this.update({
       peerMedia: {
         ...this.state.peerMedia,
         [peerId]: {
           mic: media.mic !== false,
           camera: media.camera !== false,
-          screen: screen.on === true,
+          screen: on,
           screenMid: typeof screen.mid === "string" ? screen.mid : null,
+          screenStartedAt,
         },
       },
     });
@@ -553,8 +591,16 @@ export class MeetingClient {
     if (this.screenStream) this.stopScreenShare();
     this.screenStream = displayStream;
     track.onended = () => this.stopScreenShare();
+    // Share ke dauran "share this tab instead" se surface badle to dobara check
+    track.oncapturehandlechange = () =>
+      this.update({ selfCapture: isSelfCapture(track, this.captureHandle) });
     this.replaceScreenTrack(track);
-    this.update({ sharing: true, screenStream: displayStream });
+    this.update({
+      sharing: true,
+      screenStream: displayStream,
+      screenStartedAt: this.f.now(),
+      selfCapture: isSelfCapture(track, this.captureHandle),
+    });
     this.broadcastMediaState();
   }
 
@@ -565,10 +611,16 @@ export class MeetingClient {
     this.screenStream = null;
     stream.getTracks().forEach((t) => {
       t.onended = null;
+      t.oncapturehandlechange = null;
       t.stop();
     });
     this.replaceScreenTrack(null);
-    this.update({ sharing: false, screenStream: null });
+    this.update({
+      sharing: false,
+      screenStream: null,
+      selfCapture: false,
+      screenStartedAt: null,
+    });
     this.broadcastMediaState();
   }
 
