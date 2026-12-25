@@ -1,4 +1,4 @@
-"""M-04 WebRTC signaling over a FastAPI WebSocket (TBD-04 decision; FR-014, FR-016; NFR-05).
+"""M-04 WebRTC signaling over a FastAPI WebSocket (TBD-04 decision; FR-014, FR-016, FR-017; NFR-05, BR-06).
 
 Protocol (JSON messages):
 - client -> server, first message within AUTH_TIMEOUT_SECONDS: {"type": "auth", "token": "<EDNOVA JWT>"}.
@@ -6,8 +6,13 @@ Protocol (JSON messages):
 - server -> client: {"type": "welcome", "peer_id", "you", "peers": [...]}; the new peer sends offers to
   every existing peer (existing peers only answer), so two sides never offer at once.
 - server -> others: {"type": "peer_joined", "peer"} / {"type": "peer_left", "peer_id"}.
-- FR-017 (full M-04, host controls): server -> everyone {"type": "peer_removed", "peer_id"}; the web client
-  closes its RTCPeerConnection to that peer, and the removed client closes all connections and stops its tracks.
+- FR-017 host controls (triggered only by the host's REST calls, checked server-side, BR-06):
+  - remove: server -> everyone {"type": "peer_removed", "peer_id"}; the web client closes its RTCPeerConnection
+    to that peer, and the removed client closes all connections and stops its tracks. The removed socket then
+    gets error "meeting_removed" and closes with 4403; rejoining with the same link is refused.
+  - mute: server -> that participant only {"type": "muted_by_host"}; the client turns its mic off (the user
+    may unmute again, decided with the user).
+  - end (API-12): every socket gets error "meeting_ended" and closes with 4410; new joins are refused.
 - client -> server: {"type": "signal", "to": peer_id, "data": {...}} is relayed only to that peer in the
   same meeting as {"type": "signal", "from": peer_id, "data": {...}} (SDP offer/answer, ICE candidates).
 - errors: {"type": "error", "code", "message"} and the socket closes with a 44xx code (CLOSE_CODES).
@@ -72,12 +77,24 @@ class MeetingFull(Exception):
     """Room mein pehle hi max participants hain (TBD-04: 6)."""
 
 
+class JoinRefused(Exception):
+    """FR-017: meeting abhi khatam hui ya user abhi hataya gaya (DB check aur join ke beech ki race)."""
+
+    def __init__(self, code: str) -> None:
+        """`code`: "meeting_ended" ya "meeting_removed"."""
+        super().__init__(code)
+        self.code = code
+
+
 class MeetingHub:
     """Har meeting (link token) ke maujooda peers; join/leave ek lock ke andar takay capacity sahi rahe."""
 
     def __init__(self) -> None:
         """Khali hub."""
         self.rooms: dict[str, dict[str, Peer]] = {}
+        # FR-017: is process mein khatam hui meetings aur hataye gaye users (DB ke saath join ki race band)
+        self.ended: set[str] = set()
+        self.removed: dict[str, set[ObjectId]] = {}
         self._lock = asyncio.Lock()
 
     def peers(self, link: str) -> list[Peer]:
@@ -94,6 +111,10 @@ class MeetingHub:
         Room bhara ho to MeetingFull (purana connection ginti mein nahi).
         """
         async with self._lock:
+            if link in self.ended:
+                raise JoinRefused("meeting_ended")
+            if peer.user_id in self.removed.get(link, set()):
+                raise JoinRefused("meeting_removed")
             room = self.rooms.setdefault(link, {})
             old = next((p for p in room.values() if p.user_id == peer.user_id), None)
             others = [p for p in room.values() if p is not old]
@@ -120,6 +141,30 @@ class MeetingHub:
     def find(self, link: str, peer_id: str) -> Peer | None:
         """Isi meeting ka peer (doosri meeting ka kabhi nahi)."""
         return self.rooms.get(link, {}).get(peer_id)
+
+    def find_user(self, link: str, user_id: ObjectId) -> Peer | None:
+        """Isi meeting mein us user ka connection (ek user ka ek hi rehta hai)."""
+        return next((p for p in self.peers(link) if p.user_id == user_id), None)
+
+    async def end_room(self, link: str) -> list[Peer]:
+        """API-12: room band aur meeting "ended" (naye join ruk jate hain); jo andar the un ki list."""
+        async with self._lock:
+            self.ended.add(link)
+            self.removed.pop(link, None)
+            return list(self.rooms.pop(link, {}).values())
+
+    async def remove_user(self, link: str, user_id: ObjectId) -> tuple[Peer | None, list[Peer]]:
+        """FR-017: user ko room se nikalta hai aur dobara join rokta hai; (hataya gaya peer, baqi peers)."""
+        async with self._lock:
+            self.removed.setdefault(link, set()).add(user_id)
+            room = self.rooms.get(link, {})
+            target = next((p for p in room.values() if p.user_id == user_id), None)
+            if target is not None:
+                room.pop(target.peer_id)
+            remaining = list(room.values())
+            if not room:
+                self.rooms.pop(link, None)
+            return target, remaining
 
 
 def get_hub(request: Request) -> MeetingHub:
@@ -189,6 +234,10 @@ async def meeting_session(websocket: WebSocket, link: str, settings: Settings, d
     except MeetingFull:
         await reject(websocket, "meeting_full", "This meeting is full. Please try again later.")
         return
+    except JoinRefused as exc:
+        error = meeting_service.ended() if exc.code == "meeting_ended" else meeting_service.removed()
+        await reject(websocket, error.error, error.message)
+        return
     # Room mein aate hi try/finally: beech mein kahin bhi cancel ho to bhi peer nikle aur record poora ho
     try:
         if old is not None:
@@ -242,3 +291,30 @@ async def relay_loop(websocket: WebSocket, link: str, peer: Peer, hub: MeetingHu
             await send(target, {"type": "signal", "from": peer.peer_id, "data": message["data"]})
         else:
             await send(peer, {"type": "error", "code": "bad_message", "message": "Invalid message."})
+
+
+# ------------------------------------------------------------------ FR-017 host controls (BR-06)
+
+ENDED_BY_HOST = "The host ended this meeting."
+
+
+async def end_for_everyone(hub: MeetingHub, link: str) -> None:
+    """API-12: har participant ko "meeting_ended" error aur 4410 close; room band, naye join ruk jate hain."""
+    peers = await hub.end_room(link)
+    await asyncio.gather(*(reject(p.websocket, "meeting_ended", ENDED_BY_HOST) for p in peers))
+
+
+async def remove_from_meeting(hub: MeetingHub, link: str, user_id: ObjectId) -> None:
+    """FR-017: sab ko (hataye gaye ko bhi) peer_removed, phir hataye gaye ka socket 4403 se band."""
+    target, remaining = await hub.remove_user(link, user_id)
+    if target is None:
+        return
+    event = {"type": "peer_removed", "peer_id": target.peer_id}
+    await broadcast([*remaining, target], event)
+    error = meeting_service.removed()
+    await reject(target.websocket, error.error, error.message)
+
+
+async def mute_participant(peer: Peer) -> None:
+    """FR-017: sirf us participant ko "muted_by_host"; client mic band karta hai (user khud unmute kar sakta hai)."""
+    await send(peer, {"type": "muted_by_host"})

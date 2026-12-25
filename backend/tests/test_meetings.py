@@ -402,3 +402,182 @@ def test_cancel_while_joining_leaves_no_ghost_in_the_room(mdb: Database, setup) 
     anyio.run(scenario)
     assert hub.rooms == {}
     assert all(p["left_at"] for p in mdb.meetings.find_one({"link_token": setup["link"]})["participants"])
+
+
+# ------------------------------------------------------------------ FR-017 host controls (API-12, BR-06, UT-07)
+
+
+def end_url(link: str) -> str:
+    """API-12 path."""
+    return f"/api/meetings/{link}/end"
+
+
+def action_url(link: str, user_id: str, action: str) -> str:
+    """FR-017 remove / mute path."""
+    return f"/api/meetings/{link}/participants/{user_id}/{action}"
+
+
+def nothing_else_queued(socket) -> None:
+    """Ping ka jawab foran pong ho to socket par koi aur message pehle se nahi para (jaise peer_left)."""
+    socket.send_json({"type": "ping"})
+    assert socket.receive_json() == {"type": "pong"}
+
+
+def test_host_ends_the_meeting_for_everyone(client: TestClient, mdb: Database, setup) -> None:
+    link = setup["link"]
+    with connect(client, link, setup["host"]["token"]) as host:
+        host.receive_json()
+        with connect(client, link, setup["guest"]["token"]) as guest:
+            guest.receive_json()
+            host.receive_json()  # peer_joined
+
+            response = client.post(end_url(link), headers=setup["host"]["headers"])
+            assert response.status_code == 200
+            body = response.json()
+            assert body["status"] == "ended" and body["ended_at"] and body["active_participants"] == []
+
+            # dono ko saaf wajah aur 4410
+            for socket in (guest, host):
+                error = expect_close(socket, "meeting_ended")
+                assert error["message"] == "The host ended this meeting."
+
+    # link ab 410: API aur naya join dono
+    assert client.get(f"/api/meetings/{link}", headers=setup["guest"]["headers"]).status_code == 410
+    with connect(client, link, setup["guest"]["token"]) as late:
+        expect_close(late, "meeting_ended")
+    doc = mdb.meetings.find_one({"link_token": link})
+    assert doc["status"] == "ended" and doc["ended_at"] is not None
+    assert len(doc["participants"]) == 2 and all(p["left_at"] for p in doc["participants"])
+    # dobara end: pehle hi khatam (410)
+    assert client.post(end_url(link), headers=setup["host"]["headers"]).status_code == 410
+
+
+def test_only_the_host_can_end_the_meeting(client: TestClient, mdb: Database, setup) -> None:
+    """UT-07: non-host ki end request inkaar (403); doosri meeting ka host bhi nahi."""
+    link = setup["link"]
+    denied = client.post(end_url(link), headers=setup["guest"]["headers"])
+    assert denied.status_code == 403 and denied.json()["error"] == "not_meeting_host"
+    other_host = signup(client, email="other.host@example.com", name="Other Host")
+    create_meeting(client, other_host, add_course(mdb, other_host["id"], "CS-310"))
+    assert client.post(end_url(link), headers=other_host["headers"]).status_code == 403
+    assert client.post(end_url(link)).status_code == 401
+    assert client.post(end_url("not-a-real-link"), headers=setup["host"]["headers"]).status_code == 404
+    assert mdb.meetings.find_one({"link_token": link})["status"] == "active"
+
+
+def test_host_removes_a_participant_and_everyone_drops_them(client: TestClient, mdb: Database, setup) -> None:
+    link = setup["link"]
+    third = signup(client, email="third@example.com", name="Bilal")
+    with connect(client, link, setup["host"]["token"]) as host:
+        host.receive_json()
+        with connect(client, link, setup["guest"]["token"]) as guest:
+            guest_peer = guest.receive_json()["peer_id"]
+            host.receive_json()
+            with connect(client, link, third["token"]) as bilal:
+                bilal.receive_json()
+                host.receive_json()
+                guest.receive_json()  # peer_joined (Bilal)
+
+                response = client.post(
+                    action_url(link, setup["guest"]["id"], "remove"), headers=setup["host"]["headers"]
+                )
+                assert response.status_code == 200
+                assert response.json() == {"user_id": setup["guest"]["id"], "action": "removed"}
+
+                event = {"type": "peer_removed", "peer_id": guest_peer}
+                assert host.receive_json() == event
+                assert bilal.receive_json() == event
+                # hataya gaya user bhi event paata hai, phir 4403 se band
+                assert guest.receive_json() == event
+                error = expect_close(guest, "meeting_removed")
+                assert error["message"] == "The host removed you from this meeting."
+                # baqi logon ko alag se peer_left nahi aata
+                nothing_else_queued(host)
+                nothing_else_queued(bilal)
+                api = client.get(f"/api/meetings/{link}", headers=setup["host"]["headers"]).json()
+                assert sorted(p["name"] for p in api["active_participants"]) == ["Bilal", "Host Ali"]
+
+            # isi link se wapas nahi aa sakta
+            with connect(client, link, setup["guest"]["token"]) as again:
+                expect_close(again, "meeting_removed")
+    assert client.get(f"/api/meetings/{link}", headers=setup["guest"]["headers"]).status_code == 403
+    doc = mdb.meetings.find_one({"link_token": link})
+    assert doc["removed_user_ids"] == [ObjectId(setup["guest"]["id"])]
+    assert doc["status"] == "active"
+
+
+def test_host_mutes_a_participant_only_that_person_is_told(client: TestClient, setup) -> None:
+    link = setup["link"]
+    with connect(client, link, setup["host"]["token"]) as host:
+        host.receive_json()
+        with connect(client, link, setup["guest"]["token"]) as guest:
+            guest.receive_json()
+            host.receive_json()
+            response = client.post(action_url(link, setup["guest"]["id"], "mute"), headers=setup["host"]["headers"])
+            assert response.status_code == 200
+            assert response.json() == {"user_id": setup["guest"]["id"], "action": "muted"}
+            assert guest.receive_json() == {"type": "muted_by_host"}
+            nothing_else_queued(host)
+            nothing_else_queued(guest)
+
+
+@pytest.mark.parametrize("action", ["remove", "mute"])
+def test_remove_and_mute_are_host_only_and_checked(client: TestClient, mdb: Database, setup, action: str) -> None:
+    """BR-06: non-host 403; host khud par 400; jo meeting mein nahi us par 404; doosri meeting ka host 403."""
+    link = setup["link"]
+    absent = signup(client, email="absent@example.com", name="Not Here")
+    with connect(client, link, setup["host"]["token"]) as host:
+        host.receive_json()
+        with connect(client, link, setup["guest"]["token"]) as guest:
+            guest.receive_json()
+            host.receive_json()
+            denied = client.post(action_url(link, setup["host"]["id"], action), headers=setup["guest"]["headers"])
+            assert denied.status_code == 403 and denied.json()["error"] == "not_meeting_host"
+            other = signup(client, email="other.host@example.com", name="Other Host")
+            create_meeting(client, other, add_course(mdb, other["id"], "CS-310"))
+            assert (
+                client.post(action_url(link, setup["guest"]["id"], action), headers=other["headers"]).status_code == 403
+            )
+            self_target = client.post(action_url(link, setup["host"]["id"], action), headers=setup["host"]["headers"])
+            assert self_target.status_code == 400 and self_target.json()["error"] == "invalid_target"
+            for user_id in (absent["id"], "not-an-id"):
+                missing = client.post(action_url(link, user_id, action), headers=setup["host"]["headers"])
+                assert missing.status_code == 404 and missing.json()["error"] == "participant_not_found"
+            assert client.post(action_url(link, setup["guest"]["id"], action)).status_code == 401
+            # kuch nahi hua: dono ab bhi andar, koi message nahi
+            nothing_else_queued(guest)
+            nothing_else_queued(host)
+    assert mdb.meetings.find_one({"link_token": link})["removed_user_ids"] == []
+
+
+def test_host_actions_on_an_ended_meeting_give_410(client: TestClient, setup) -> None:
+    link = setup["link"]
+    assert client.post(end_url(link), headers=setup["host"]["headers"]).status_code == 200
+    for action in ("remove", "mute"):
+        response = client.post(action_url(link, setup["guest"]["id"], action), headers=setup["host"]["headers"])
+        assert response.status_code == 410
+
+
+def test_hub_refuses_joins_racing_with_end_or_remove() -> None:
+    """DB check aur room join ke beech meeting khatam ho ya user hataya jaye to bhi andar na aa sake."""
+    from app.services.signaling import JoinRefused, Peer
+
+    async def scenario() -> None:
+        hub = MeetingHub()
+        alice, bob = ObjectId(), ObjectId()
+        await hub.join("room-a", Peer(websocket=None, user_id=alice, name="A", is_host=True), 6)
+        target, remaining = await hub.remove_user("room-a", bob)
+        assert target is None and [p.user_id for p in remaining] == [alice]
+        with pytest.raises(JoinRefused) as refused:
+            await hub.join("room-a", Peer(websocket=None, user_id=bob, name="B", is_host=False), 6)
+        assert refused.value.code == "meeting_removed"
+        # doosri meeting par asar nahi
+        await hub.join("room-b", Peer(websocket=None, user_id=bob, name="B", is_host=False), 6)
+
+        peers = await hub.end_room("room-a")
+        assert [p.user_id for p in peers] == [alice] and hub.peers("room-a") == []
+        with pytest.raises(JoinRefused) as refused:
+            await hub.join("room-a", Peer(websocket=None, user_id=alice, name="A", is_host=True), 6)
+        assert refused.value.code == "meeting_ended"
+
+    asyncio.run(scenario())

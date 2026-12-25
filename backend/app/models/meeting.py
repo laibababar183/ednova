@@ -1,4 +1,4 @@
-"""M-04 meeting API models (API-10, API-11, FR-013, FR-014, FR-016, SRS 4.4 Meeting)."""
+"""M-04 meeting API models (API-10, API-11, API-12, FR-013, FR-014, FR-016, FR-017, SRS 4.4 Meeting)."""
 
 from datetime import datetime
 from typing import Literal
@@ -38,6 +38,13 @@ class MeetingOut(BaseModel):
     created_at: datetime
     started_at: datetime | None
     ended_at: datetime | None
+
+
+class HostActionOut(BaseModel):
+    """FR-017 host action (mute / remove) ka jawab: kis par kya hua."""
+
+    user_id: str
+    action: Literal["muted", "removed"]
 
 
 class IceServer(BaseModel):

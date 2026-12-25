@@ -1,13 +1,17 @@
-"""M-04 meeting endpoints: API-10 (create), API-11 (metadata + join state), ICE servers, signaling socket.
+"""M-04 meeting endpoints: API-10 (create), API-11 (metadata + join state), API-12 (end), host controls
+(remove, mute), ICE servers, signaling socket.
 
-FR-013, FR-014, FR-016, TBD-04, NFR-05. Host controls (API-12, FR-017) come with the full M-04 after the PoC.
+FR-013, FR-014, FR-016, FR-017, BR-06, TBD-04, NFR-05. Remove and mute are additions approved by the user
+(FR-017 asks for them; the SRS lists only API-12 for ending).
 """
 
 from fastapi import APIRouter, WebSocket
+from starlette.concurrency import run_in_threadpool
 
+from app.core.db import utcnow
 from app.core.deps import CurrentUser, DbDep, SettingsDep
 from app.core.rate_limit import check_rate_limit
-from app.models.meeting import IceServersOut, MeetingCreate, MeetingOut
+from app.models.meeting import HostActionOut, IceServersOut, MeetingCreate, MeetingOut
 from app.services import course_service, meeting_service, signaling
 
 router = APIRouter(tags=["meetings"])
@@ -30,6 +34,46 @@ def get_meeting(
     meeting = meeting_service.find_meeting(db, link)
     meeting_service.check_can_join(meeting, user["_id"])
     return meeting_service.meeting_out(settings, meeting, user["_id"], websocket_hub.active_participants(link))
+
+
+@router.post("/api/meetings/{link}/end")
+async def end(
+    link: str, user: CurrentUser, db: DbDep, settings: SettingsDep, websocket_hub: signaling.HubDep
+) -> MeetingOut:
+    """API-12, FR-017, UT-07: sirf host meeting sab ke liye khatam kare (BR-06); link phir 410 deta hai."""
+    meeting = await run_in_threadpool(meeting_service.find_meeting, db, link)
+    meeting_service.require_host(meeting, user["_id"])
+    ended = await run_in_threadpool(meeting_service.end_meeting, db, meeting, utcnow())
+    await signaling.end_for_everyone(websocket_hub, link)
+    return meeting_service.meeting_out(settings, ended, user["_id"], [])
+
+
+@router.post("/api/meetings/{link}/participants/{user_id}/remove")
+async def remove(
+    link: str, user_id: str, user: CurrentUser, db: DbDep, websocket_hub: signaling.HubDep
+) -> HostActionOut:
+    """FR-017, BR-06: host kisi participant ko nikale; wo isi link se dobara nahi aa sakta."""
+    meeting = await run_in_threadpool(meeting_service.find_meeting, db, link)
+    meeting_service.require_host(meeting, user["_id"])
+    target = meeting_service.parse_target(meeting, user_id)
+    if websocket_hub.find_user(link, target) is None:
+        raise meeting_service.participant_not_found()
+    await run_in_threadpool(meeting_service.remove_participant, db, meeting, target)
+    await signaling.remove_from_meeting(websocket_hub, link, target)
+    return HostActionOut(user_id=str(target), action="removed")
+
+
+@router.post("/api/meetings/{link}/participants/{user_id}/mute")
+async def mute(link: str, user_id: str, user: CurrentUser, db: DbDep, websocket_hub: signaling.HubDep) -> HostActionOut:
+    """FR-017, BR-06: host kisi participant ka mic band karwaye (sirf us ko message jata hai)."""
+    meeting = await run_in_threadpool(meeting_service.find_meeting, db, link)
+    meeting_service.require_host(meeting, user["_id"])
+    target = meeting_service.parse_target(meeting, user_id)
+    peer = websocket_hub.find_user(link, target)
+    if peer is None:
+        raise meeting_service.participant_not_found()
+    await signaling.mute_participant(peer)
+    return HostActionOut(user_id=str(target), action="muted")
 
 
 @router.get("/api/meetings/{link}/ice-servers")

@@ -1,13 +1,15 @@
 """M-04 meetings: create, find by link, participant records and ICE servers.
 
-FR-013 (unique link + course), FR-014 (valid / invalid / ended link), FR-021 groundwork (participant
-records for M-05 notes access), TBD-04 (ICE servers from settings, only for meeting members).
+FR-013 (unique link + course), FR-014 (valid / invalid / ended link), FR-017 / API-12 / BR-06 (host-only
+end, remove, mute checks), FR-021 groundwork (participant records for M-05 notes access), TBD-04 (ICE servers
+from settings, only for meeting members).
 """
 
 import secrets
 from datetime import datetime
 
 from bson import ObjectId
+from bson.errors import InvalidId
 from pymongo.database import Database
 
 from app.core.config import Settings
@@ -34,6 +36,21 @@ def ended() -> AppError:
 def removed() -> AppError:
     """FR-017: host ne hata diya to wapas nahi aa sakta."""
     return AppError(403, "meeting_removed", "The host removed you from this meeting.")
+
+
+def not_host() -> AppError:
+    """BR-06, UT-07: host ke kaam sirf meeting ka host kar sakta hai (server par check)."""
+    return AppError(403, "not_meeting_host", "Only the meeting host can do this.")
+
+
+def participant_not_found() -> AppError:
+    """FR-017: jis par action ho wo is waqt meeting mein nahi."""
+    return AppError(404, "participant_not_found", "That participant is not in the meeting.")
+
+
+def invalid_target() -> AppError:
+    """FR-017: host apne aap ko mute ya remove nahi karta."""
+    return AppError(400, "invalid_target", "The host cannot do this to themselves.")
 
 
 def create_meeting(db: Database, settings: Settings, user: dict, course: dict, title: str | None) -> dict:
@@ -75,6 +92,44 @@ def check_can_join(meeting: dict, user_id: ObjectId) -> None:
     """Signed-in user join kar sakta hai, jab tak host ne use hataya na ho (FR-014, FR-017)."""
     if user_id in meeting.get("removed_user_ids", []):
         raise removed()
+
+
+def require_host(meeting: dict, user_id: ObjectId) -> None:
+    """BR-06, FR-017: sirf isi meeting ka host (doosri meeting ka host bhi nahi); warna 403."""
+    if meeting["host_user_id"] != user_id:
+        raise not_host()
+
+
+def parse_target(meeting: dict, user_id: str) -> ObjectId:
+    """FR-017 target user: ghalat id par 404, host khud par 400."""
+    try:
+        target = ObjectId(user_id)
+    except (InvalidId, TypeError):
+        raise participant_not_found() from None
+    if target == meeting["host_user_id"]:
+        raise invalid_target()
+    return target
+
+
+def end_meeting(db: Database, meeting: dict, at: datetime) -> dict:
+    """API-12, FR-017: meeting sab ke liye khatam; ended_at, aur khuli participant entries mein left_at.
+
+    Sirf active meeting badalti hai; do requests ek saath aayen to doosri ko 410 (pehle hi khatam).
+    """
+    result = db.meetings.update_one(
+        {"_id": meeting["_id"], "status": "active"}, {"$set": {"status": "ended", "ended_at": at}}
+    )
+    if result.modified_count == 0:
+        raise ended()
+    doc = db.meetings.find_one({"_id": meeting["_id"]})
+    participants = [{**entry, "left_at": entry["left_at"] or at} for entry in doc.get("participants", [])]
+    db.meetings.update_one({"_id": meeting["_id"]}, {"$set": {"participants": participants}})
+    return {**doc, "participants": participants}
+
+
+def remove_participant(db: Database, meeting: dict, user_id: ObjectId) -> None:
+    """FR-017: user hamesha ke liye is meeting se bahar (isi link se dobara join par 403)."""
+    db.meetings.update_one({"_id": meeting["_id"]}, {"$addToSet": {"removed_user_ids": user_id}})
 
 
 def share_url(settings: Settings, meeting: dict) -> str:
