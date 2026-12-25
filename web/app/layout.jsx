@@ -1,4 +1,3 @@
-import Link from "next/link";
 import "@fontsource-variable/inter";
 import "./design/tokens.css";
 import "./design/ui.css";
@@ -9,21 +8,14 @@ export const metadata = {
   description: "AI academic companion for Google Classroom",
 };
 
-/** Poori website ka root layout: navy app bar (design system) aur page. */
+/**
+ * Root layout: font aur design system. Site ka app bar `(site)/layout.jsx` mein hai, takay meeting room
+ * (`/meetings/[link]`) poori screen ka dark stage ho aur us mein header na aaye (M-04).
+ */
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
-      <body>
-        <header className="app-bar">
-          <Link href="/" className="app-brand" aria-label="EDNOVA home">
-            <span className="app-logo" aria-hidden="true">
-              E
-            </span>
-            EDNOVA
-          </Link>
-        </header>
-        {children}
-      </body>
+      <body>{children}</body>
     </html>
   );
 }
