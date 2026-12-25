@@ -9,7 +9,8 @@
  *   surfaces: .card .notice .notice.error .chip(.chip-success|-warning|-danger) .loading
  *   sync status (FR-012): .sync.sync-{pending|syncing|success|failed}
  *   course tools: .tabs .tab .message-list .message(.user|.assistant|.insufficient) .sources .ai-label
- *   courses: .course-grid .course-tile (.course-tile-head/-link/-body/-actions) .tile-icon-link
+ *   courses: .course-grid .course-tile (.course-tile-head/-link/-body/-actions) .tile-actions-end .tile-icon-button
+ *            .tile-menu .tile-menu-list .tile-menu-item .hidden-classes .class-checklist
  *   people: .avatar (.avatar-lg) for a user's initial
  */
 
@@ -766,19 +767,112 @@ button.tab.active:hover {
   font-size: var(--text-sm);
 }
 
-.tile-icon-link {
+/* Icon buttons/links in the tile footer (Classroom link, ⋮ menu); right side of the footer */
+.tile-actions-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.tile-icon-button,
+.course-tile-actions .tile-icon-button {
   display: inline-grid;
   place-items: center;
   width: 32px;
   height: 32px;
-  margin-left: auto;
+  min-height: 32px;
+  padding: 0;
+  border: none;
   border-radius: var(--radius-pill);
+  background: transparent;
   color: var(--color-muted);
 }
 
-.tile-icon-link:hover {
+.tile-icon-button:hover,
+.course-tile-actions .tile-icon-button:hover,
+.tile-icon-button[aria-expanded="true"] {
   background: var(--color-surface-2);
   color: var(--color-primary);
+}
+
+/* Tile ⋮ menu (Hide class / Unhide class); opens upward from the footer */
+.tile-menu {
+  position: relative;
+}
+
+.tile-menu-list {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--space-1));
+  z-index: 5;
+  min-width: 180px;
+  padding: var(--space-1);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+}
+
+.course-tile-actions .tile-menu-item {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font-weight: var(--weight-medium);
+}
+
+.course-tile-actions .tile-menu-item:hover {
+  background: var(--color-surface-2);
+  color: var(--color-primary);
+}
+
+/* Collapsed "Hidden classes (N)" section under the dashboard tiles */
+.hidden-classes > summary {
+  cursor: pointer;
+  width: fit-content;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  color: var(--color-muted);
+  font-weight: var(--weight-semibold);
+}
+
+.hidden-classes > summary:hover {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+
+.hidden-classes[open] > summary {
+  margin-bottom: var(--space-3);
+}
+
+/* Settings: checkbox list of classes (name, section) */
+.class-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.class-checklist label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.class-checklist label:hover {
+  background: var(--color-surface-2);
 }
 
 /* A user's initial in a circle (top bar account button, account menu) */

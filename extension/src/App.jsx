@@ -25,15 +25,18 @@ export function openWebsiteSignIn() {
 /**
  * FR-030: popup khulne par pehla screen. User ka default course ho to wahi course khulta hai; wo course ab na
  * mile (404) to default hata diya jata hai; koi aur masla ho to course list (popup rukta nahi).
+ * Hide class (user-approved addition): website par hidden ki gayi class popup mein nahi khulti (course list
+ * aati hai); default ki setting rehti hai, taake unhide karne par wo phir seedha khule.
  */
 export async function startView(user) {
   const courseId = defaultCourseFor(await getPrefs(), user.id);
   if (!courseId) return { name: "home" };
   try {
-    return {
-      name: "course",
-      course: await apiRequest(`/api/courses/${encodeURIComponent(courseId)}`),
-    };
+    const course = await apiRequest(
+      `/api/courses/${encodeURIComponent(courseId)}`,
+    );
+    if (course.hidden) return { name: "home" };
+    return { name: "course", course };
   } catch (err) {
     if (err.status === 404) await updatePrefs({ defaultCourse: null });
     return { name: "home" };

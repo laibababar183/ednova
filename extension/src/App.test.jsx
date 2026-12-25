@@ -241,6 +241,30 @@ describe("App popup (FR-027, UC-02 1a, FT-12)", () => {
     expect(chrome.data[PREFS_KEY].defaultCourse).toBeNull();
   });
 
+  it("Hide class: a default course hidden on the website opens the course list and the default is kept", async () => {
+    await saveSession(AUTH);
+    await updatePrefs({ defaultCourse: { userId: "u1", courseId: "c1" } });
+    mockFetch({
+      ...SIGNED_IN_ROUTES,
+      "GET /api/courses/c1": {
+        body: {
+          id: "c1",
+          name: "Software Testing",
+          sync_status: "success",
+          hidden: true,
+        },
+      },
+    });
+    render(<App openSignIn={vi.fn()} />);
+    expect(
+      await screen.findByRole("heading", { name: "My Courses" }),
+    ).toBeTruthy();
+    expect(chrome.data[PREFS_KEY].defaultCourse).toEqual({
+      userId: "u1",
+      courseId: "c1",
+    });
+  });
+
   it("FR-030: ignores another user's default course", async () => {
     await saveSession(AUTH);
     await updatePrefs({ defaultCourse: { userId: "other", courseId: "c1" } });
