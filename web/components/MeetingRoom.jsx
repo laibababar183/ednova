@@ -4,9 +4,17 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiRequest } from "@/lib/api";
 import { getToken } from "@/lib/auth";
+import Icon from "@/components/meeting/Icon";
+import MeetingTile, { ScreenStage } from "@/components/meeting/MeetingTile";
+import {
+  findPresenter,
+  gridClass,
+  initialOf,
+} from "@/components/meeting/layout";
 import {
   MAX_CHAT_CHARS,
   MeetingClient,
+  SCREEN_UNSUPPORTED,
   toRtcConfig,
 } from "@/lib/meetingClient";
 import { rememberReturnTo } from "@/lib/returnTo";
@@ -81,29 +89,10 @@ export function formatDuration(totalSeconds) {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
 }
 
-/** Ek video tile; srcObject ref se lagta hai. Apni tile muted hoti hai (echo se bachao). */
-function VideoTile({ stream, label, muted = false, placeholder }) {
-  const ref = useRef(null);
-  useEffect(() => {
-    if (ref.current) ref.current.srcObject = stream || null;
-  }, [stream]);
-  return (
-    <figure className="video-tile">
-      {stream ? (
-        <video
-          ref={ref}
-          autoPlay
-          playsInline
-          muted={muted}
-          aria-label={`Video of ${label}`}
-        />
-      ) : (
-        <div className="video-placeholder">{placeholder}</div>
-      )}
-      <figcaption className="video-label">{label}</figcaption>
-    </figure>
-  );
-}
+// Screen share (FR-015): mobile par API nahi hoti; deny/cancel par wajah
+const SHARE_DENIED =
+  "Screen sharing was blocked or cancelled. To present, choose what to share and allow it when the browser asks.";
+const SHARE_FAILED = "Screen sharing could not be started. Please try again.";
 
 /** Server ke started_at se chalta hua timer (FR-016). */
 function MeetingTimer({ startedAt }) {
@@ -115,15 +104,65 @@ function MeetingTimer({ startedAt }) {
   if (!startedAt) return null;
   const seconds = (now - new Date(startedAt).getTime()) / 1000;
   return (
-    <p className="chip" aria-label="Meeting time">
+    <span className="meet-timer" aria-label="Meeting time">
       {formatDuration(seconds)}
-    </p>
+    </span>
   );
 }
 
 /**
- * Meeting room page (M-04 PoC): link check (FR-014), lobby, join with camera/mic or listen-only,
- * controls (FR-015), participant list, timer and chat (FR-016). Host controls (FR-017) come after the PoC.
+ * Gol icon button (bottom bar): tooltip, aria-label, toggle ho to aria-pressed; focus ring ui.css se
+ * (NFR-12). `variant`: "off" (laal, jaise mic band), "active" (khula panel / present).
+ */
+function IconButton({
+  label,
+  tooltip = label,
+  icon,
+  onClick,
+  pressed,
+  disabled = false,
+  variant = "",
+  badge,
+  className = "",
+  children,
+}) {
+  return (
+    <button
+      type="button"
+      className={`meet-btn ${variant} ${className}`.trim()}
+      aria-label={label}
+      aria-pressed={pressed}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <Icon name={icon} />
+      {children}
+      {badge !== undefined && (
+        <span className="meet-badge" aria-hidden="true">
+          {badge}
+        </span>
+      )}
+      <span className="meet-tooltip" aria-hidden="true">
+        {tooltip}
+      </span>
+    </button>
+  );
+}
+
+/** Dark room ke beech mein ek card (lobby, sign in, errors, left). */
+function CenterCard({ children }) {
+  return (
+    <div className="meet-center">
+      <div className="card meet-card stack">{children}</div>
+    </div>
+  );
+}
+
+/**
+ * Meeting room (M-04): link check (FR-014), lobby, join with camera/mic or listen-only (UC-10 3a),
+ * Google Meet jaisa dark stage (adaptive grid, presenter stage), bottom bar controls (FR-015), side panel
+ * mein participants aur chat (FR-016), info popover mein share link (FR-013). Hamesha dark (.theme-dark),
+ * site header ke baghair. Host controls (FR-017) full M-04 mein.
  * `deps` tests ke liye: { getUserMedia, getDisplayMedia, createSocket, createPeerConnection, createMediaStream }.
  */
 export default function MeetingRoom({ link, onSignedOut, deps }) {
@@ -132,11 +171,15 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
   const [room, setRoom] = useState(null);
   const [mediaNotice, setMediaNotice] = useState(null);
   const [shareNotice, setShareNotice] = useState(null);
+  const [unsupportedDismissed, setUnsupportedDismissed] = useState(false);
+  const [panel, setPanel] = useState(null); // null | "chat" | "people"
+  const [infoOpen, setInfoOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [chatText, setChatText] = useState("");
   const [localStream, setLocalStream] = useState(null);
   const clientRef = useRef(null);
   const env = { ...browserDeps(), ...deps };
+  const canShare = Boolean(env.getDisplayMedia);
 
   /** Meeting ki maloomat (API-11): 404, 410 aur 403 ke alag saaf messages. */
   const load = useCallback(async () => {
@@ -175,6 +218,7 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
   const join = async () => {
     setPhase({ name: "joining" });
     setMediaNotice(null);
+    setShareNotice(null);
     let rtcConfig;
     try {
       rtcConfig = toRtcConfig(
@@ -213,10 +257,14 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
     client.connect();
   };
 
-  // Join hone ke baad server se started_at (timer) dobara laao
+  // Join hone ke baad server se started_at (timer) dobara laao, aur bolne wale ki pehchaan shuru
   const joined = room?.status === "joined";
   useEffect(() => {
-    if (joined) load();
+    if (!joined) return undefined;
+    load();
+    const client = clientRef.current;
+    client?.startSpeakingDetection();
+    return () => client?.stopSpeakingDetection();
   }, [joined, load]);
 
   /** Meeting chhorna. */
@@ -224,13 +272,15 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
     clientRef.current?.leave();
     clientRef.current = null;
     setLocalStream(null);
+    setPanel(null);
+    setInfoOpen(false);
     setPhase({ name: "left" });
   };
 
-  /** Screen share shuru/band (FR-015); user cancel kare to sirf chhota notice. */
+  /** Present shuru/band (FR-015); deny ya cancel par wajah, API na ho to button disabled. */
   const toggleShare = async () => {
     const client = clientRef.current;
-    if (!client) return;
+    if (!client || !canShare) return;
     setShareNotice(null);
     if (room?.sharing) {
       client.stopScreenShare();
@@ -242,11 +292,17 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
       );
     } catch (err) {
       setShareNotice(
-        err?.name === "NotAllowedError"
-          ? "Screen sharing was cancelled."
-          : "Screen sharing could not be started.",
+        err?.name === "NotAllowedError" || err?.name === "SecurityError"
+          ? SHARE_DENIED
+          : SHARE_FAILED,
       );
     }
+  };
+
+  /** Side panel kholna/band (dobara dabane par band). */
+  const togglePanel = (name) => {
+    setPanel((current) => (current === name ? null : name));
+    setInfoOpen(false);
   };
 
   /** Chat bhejna (FR-016). */
@@ -265,61 +321,66 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
     }
   };
 
-  if (phase.name === "loading") {
-    return (
-      <p className="loading" role="status">
-        Opening meeting…
-      </p>
-    );
-  }
-  if (phase.name === "signin") {
-    return (
-      <div className="stack">
-        <h1>Sign in to join this meeting</h1>
-        <p className="muted">
-          EDNOVA meetings need a signed-in account so the host knows who joined.
-        </p>
-        <div className="row">
-          <Link className="button" href="/login">
-            Sign in
-          </Link>
-          <Link href="/register">Create an account</Link>
-        </div>
-      </div>
-    );
-  }
-  if (phase.name === "error") {
-    return (
-      <div className="stack">
-        <p className="alert" role="alert">
-          {phase.message}
-        </p>
-        <Link href="/dashboard">Back to dashboard</Link>
-      </div>
-    );
-  }
+  /** Escape: popover, phir panel band. */
+  const onKeyDown = (event) => {
+    if (event.key !== "Escape") return;
+    if (infoOpen) setInfoOpen(false);
+    else if (panel) setPanel(null);
+  };
 
-  const header = (
-    <div className="row spread page-header">
-      <div>
-        <h1>{meeting.title}</h1>
-        <p className="muted">{meeting.course_name}</p>
-      </div>
-      <div className="row">
-        <button type="button" className="secondary" onClick={copyLink}>
-          {copied ? "Link copied" : "Copy meeting link"}
-        </button>
-      </div>
+  return (
+    <div className="meeting-room theme-dark" onKeyDown={onKeyDown}>
+      {renderPhase()}
     </div>
   );
 
-  if (phase.name === "lobby" || phase.name === "joining") {
-    const count = meeting.active_participants.length;
-    const full = count >= meeting.max_participants;
-    return (
-      <div className="stack">
-        {header}
-        <div className="card stack">
+  /** Har phase ka content. */
+  function renderPhase() {
+    if (phase.name === "loading") {
+      return (
+        <div className="meet-center">
+          <p className="loading" role="status">
+            Opening meeting…
+          </p>
+        </div>
+      );
+    }
+    if (phase.name === "signin") {
+      return (
+        <CenterCard>
+          <h1>Sign in to join this meeting</h1>
+          <p className="muted">
+            EDNOVA meetings need a signed-in account so the host knows who
+            joined.
+          </p>
+          <div className="row">
+            <Link className="button" href="/login">
+              Sign in
+            </Link>
+            <Link href="/register">Create an account</Link>
+          </div>
+        </CenterCard>
+      );
+    }
+    if (phase.name === "error") {
+      return (
+        <CenterCard>
+          <p className="alert" role="alert">
+            {phase.message}
+          </p>
+          <Link href="/dashboard">Back to dashboard</Link>
+        </CenterCard>
+      );
+    }
+    if (phase.name === "lobby" || phase.name === "joining") {
+      const count = meeting.active_participants.length;
+      const full = count >= meeting.max_participants;
+      return (
+        <CenterCard>
+          <div>
+            <h1>{meeting.title}</h1>
+            <p className="muted">{meeting.course_name}</p>
+          </div>
           <p>
             {count === 0
               ? "No one is in the meeting yet."
@@ -349,43 +410,40 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
             </button>
             <Link href="/dashboard">Back to dashboard</Link>
           </div>
-        </div>
-      </div>
-    );
+        </CenterCard>
+      );
+    }
+    if (phase.name === "left") {
+      return (
+        <CenterCard>
+          <h1>{meeting.title}</h1>
+          <p role="status">You left the meeting.</p>
+          <div className="row">
+            <button
+              type="button"
+              onClick={() => {
+                setRoom(null);
+                load().then((data) => data && setPhase({ name: "lobby" }));
+              }}
+            >
+              Rejoin
+            </button>
+            <Link href="/dashboard">Back to dashboard</Link>
+          </div>
+        </CenterCard>
+      );
+    }
+    return renderRoom();
   }
 
-  if (phase.name === "left") {
-    return (
-      <div className="stack">
-        {header}
-        <p role="status">You left the meeting.</p>
-        <div className="row">
-          <button
-            type="button"
-            onClick={() => {
-              setRoom(null);
-              load().then((data) => data && setPhase({ name: "lobby" }));
-            }}
-          >
-            Rejoin
-          </button>
-          <Link href="/dashboard">Back to dashboard</Link>
-        </div>
-      </div>
-    );
-  }
-
-  // phase "room"
-  const closed = room?.status === "closed";
-  const others = (room?.participants || []).filter(
-    (p) => p.peer_id !== room.selfId,
-  );
-  return (
-    <div className="stack">
-      {header}
-      {closed && room.error && (
-        <div className="notice error" role="alert">
-          <p>{room.error.message}</p>
+  /** Meeting ke andar: stage, side panel aur bottom bar. */
+  function renderRoom() {
+    if (room?.status === "closed" && room.error) {
+      return (
+        <CenterCard>
+          <div className="notice error" role="alert">
+            <p>{room.error.message}</p>
+          </div>
           <div className="row">
             {room.error.code === "connection_lost" && (
               <button type="button" onClick={join}>
@@ -394,149 +452,328 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
             )}
             <Link href="/dashboard">Back to dashboard</Link>
           </div>
-        </div>
-      )}
-      {room?.status === "connecting" && (
-        <p className="loading" role="status">
-          Connecting to the meeting…
-        </p>
-      )}
-      {mediaNotice && (
-        <p className="notice warning" role="status">
-          {mediaNotice}
-        </p>
-      )}
-      {Object.values(room?.peerErrors || {}).map((message) => (
-        <p key={message} className="notice error" role="alert">
-          {message}
-        </p>
-      ))}
+        </CenterCard>
+      );
+    }
 
-      {!closed && (
-        <div className="meeting-layout">
-          <div className="stack">
-            <div className="video-grid">
-              <VideoTile
-                stream={localStream}
-                label="You"
-                muted
-                placeholder="Listen-only"
-              />
-              {others.map((p) => (
-                <VideoTile
-                  key={p.peer_id}
-                  stream={room.remoteStreams[p.peer_id]}
-                  label={p.is_host ? `${p.name} (host)` : p.name}
-                  placeholder="Connecting…"
-                />
+    const participants = room?.participants || [];
+    const others = participants.filter((p) => p.peer_id !== room.selfId);
+    const presenter = findPresenter(room);
+    const hasMic = Boolean(localStream?.getAudioTracks().length);
+    const hasCamera = Boolean(localStream?.getVideoTracks().length);
+
+    const selfTile = (
+      <MeetingTile
+        key="self"
+        name={room.self?.name || "You"}
+        label="You"
+        stream={localStream}
+        muted
+        cameraOff={!room.cameraOn}
+        micOff={!room.micOn}
+        speaking={Boolean(room.speaking?.self)}
+        presentingStream={room.sharing ? room.screenStream : null}
+      />
+    );
+    const otherTiles = others.map((p) => {
+      const media = room.peerMedia?.[p.peer_id];
+      const stream = room.remoteStreams[p.peer_id];
+      return (
+        <MeetingTile
+          key={p.peer_id}
+          name={p.name}
+          stream={stream}
+          cameraOff={media?.camera === false}
+          micOff={media?.mic === false}
+          speaking={Boolean(room.speaking?.[p.peer_id])}
+          connecting={!stream}
+        />
+      );
+    });
+
+    const notices = [];
+    if (mediaNotice) {
+      notices.push({
+        id: "media",
+        kind: "warning",
+        text: mediaNotice,
+        dismiss: () => setMediaNotice(null),
+      });
+    }
+    if (!canShare && !unsupportedDismissed && joined) {
+      notices.push({
+        id: "share-unsupported",
+        kind: "warning",
+        text: SCREEN_UNSUPPORTED,
+        dismiss: () => setUnsupportedDismissed(true),
+      });
+    }
+    if (shareNotice) {
+      notices.push({
+        id: "share",
+        kind: "error",
+        text: shareNotice,
+        dismiss: () => setShareNotice(null),
+      });
+    }
+    Object.entries(room?.peerErrors || {}).forEach(([peerId, text]) =>
+      notices.push({ id: `peer-${peerId}`, kind: "error", text }),
+    );
+
+    return (
+      <div className={panel ? "meet-shell with-panel" : "meet-shell"}>
+        <section className="meet-main" aria-label="Meeting stage">
+          {notices.length > 0 && (
+            <div className="meet-toasts">
+              {notices.map((n) => (
+                <div
+                  key={n.id}
+                  className={`notice ${n.kind} meet-toast`}
+                  role={n.kind === "error" ? "alert" : "status"}
+                >
+                  <p>{n.text}</p>
+                  {n.dismiss && (
+                    <button
+                      type="button"
+                      className="link-button"
+                      aria-label="Dismiss"
+                      onClick={n.dismiss}
+                    >
+                      <Icon name="close" size={16} />
+                    </button>
+                  )}
+                </div>
               ))}
             </div>
+          )}
+          {room?.status === "connecting" && (
+            <p className="loading meet-connecting" role="status">
+              Connecting to the meeting…
+            </p>
+          )}
+          {presenter ? (
+            <div className="meet-stage presenting" data-testid="meet-stage">
+              <ScreenStage
+                stream={room.remoteScreens[presenter.peer_id]}
+                name={presenter.name}
+              />
+              <div className="meet-strip" aria-label="Participants video">
+                {selfTile}
+                {otherTiles}
+              </div>
+            </div>
+          ) : (
             <div
-              className="row meeting-controls"
-              role="toolbar"
-              aria-label="Meeting controls"
+              className={`meet-stage meet-grid ${gridClass(others.length + 1)}`}
+              data-testid="meet-stage"
             >
+              {selfTile}
+              {otherTiles}
+            </div>
+          )}
+        </section>
+
+        {panel && (
+          <aside
+            className="meet-panel"
+            aria-label={panel === "chat" ? "In-call messages" : "People"}
+          >
+            <div className="row spread meet-panel-head">
+              <h2>
+                {panel === "chat"
+                  ? "In-call messages"
+                  : `Participants (${participants.length}/${meeting.max_participants})`}
+              </h2>
               <button
                 type="button"
-                className="secondary"
-                aria-pressed={!room.micOn}
-                disabled={!localStream?.getAudioTracks().length}
-                onClick={() => clientRef.current.setMicEnabled(!room.micOn)}
+                className="meet-btn small"
+                aria-label="Close panel"
+                onClick={() => setPanel(null)}
               >
-                {!localStream?.getAudioTracks().length
-                  ? "No microphone"
-                  : room.micOn
-                    ? "Mute mic"
-                    : "Unmute mic"}
-              </button>
-              <button
-                type="button"
-                className="secondary"
-                aria-pressed={!room.cameraOn}
-                disabled={!localStream?.getVideoTracks().length}
-                onClick={() =>
-                  clientRef.current.setCameraEnabled(!room.cameraOn)
-                }
-              >
-                {!localStream?.getVideoTracks().length
-                  ? "No camera"
-                  : room.cameraOn
-                    ? "Turn camera off"
-                    : "Turn camera on"}
-              </button>
-              <button
-                type="button"
-                className="secondary"
-                aria-pressed={room.sharing}
-                disabled={!env.getDisplayMedia || !joined}
-                onClick={toggleShare}
-              >
-                {room.sharing ? "Stop sharing" : "Share screen"}
-              </button>
-              <button type="button" className="danger" onClick={leave}>
-                Leave
+                <Icon name="close" size={18} />
               </button>
             </div>
-            {shareNotice && (
-              <p className="hint" role="status">
-                {shareNotice}
-              </p>
-            )}
-          </div>
-
-          <aside className="stack meeting-side">
-            <section className="card stack">
-              <div className="row spread">
-                <h2>
-                  Participants ({room.participants.length}/
-                  {meeting.max_participants})
-                </h2>
-                <MeetingTimer startedAt={meeting.started_at} />
-              </div>
-              <ul className="plain-list" aria-label="Participants">
-                {room.participants.map((p) => (
-                  <li key={p.peer_id}>
-                    {p.name}
-                    {p.is_host && " · host"}
-                    {p.peer_id === room.selfId && " · you"}
-                  </li>
-                ))}
+            {panel === "people" ? (
+              <ul className="plain-list meet-people" aria-label="Participants">
+                {participants.map((p) => {
+                  const self = p.peer_id === room.selfId;
+                  const micOff = self
+                    ? !room.micOn
+                    : room.peerMedia?.[p.peer_id]?.mic === false;
+                  return (
+                    <li key={p.peer_id} className="row">
+                      <span className="meet-avatar-sm" aria-hidden="true">
+                        {initialOf(p.name)}
+                      </span>
+                      <span className="meet-person">
+                        {p.name}
+                        {self && " (You)"}
+                        {p.is_host && (
+                          <span className="muted meet-role"> · Host</span>
+                        )}
+                      </span>
+                      {micOff && (
+                        <span
+                          className="meet-muted"
+                          role="img"
+                          aria-label={`${p.name} microphone off`}
+                        >
+                          <Icon name="micOff" size={14} />
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
-            </section>
-            <section className="card stack">
-              <h2>Chat</h2>
-              <p className="hint">
-                Only people in the meeting right now see these messages.
-              </p>
-              <ul
-                className="plain-list meeting-chat"
-                aria-label="Chat messages"
-              >
-                {room.messages.map((m) => (
-                  <li key={m.id}>
-                    <strong>{m.name}:</strong> {m.text}
-                  </li>
-                ))}
-              </ul>
-              <form className="row" onSubmit={sendChat}>
-                <label className="field meeting-chat-input">
+            ) : (
+              <div className="meet-chat">
+                <p className="hint">
+                  Only people in the meeting right now see these messages.
+                </p>
+                <ul
+                  className="plain-list meet-messages"
+                  aria-label="Chat messages"
+                >
+                  {room.messages.map((m) => (
+                    <li key={m.id}>
+                      <strong>{m.name}</strong>
+                      <p>{m.text}</p>
+                    </li>
+                  ))}
+                </ul>
+                <form className="row meet-chat-form" onSubmit={sendChat}>
                   <input
                     aria-label="Chat message"
                     value={chatText}
                     maxLength={MAX_CHAT_CHARS}
                     onChange={(e) => setChatText(e.target.value)}
-                    placeholder="Message everyone"
+                    placeholder="Send a message"
                     disabled={!joined}
                   />
-                </label>
-                <button type="submit" disabled={!joined || !chatText.trim()}>
-                  Send
-                </button>
-              </form>
-            </section>
+                  <button type="submit" disabled={!joined || !chatText.trim()}>
+                    Send
+                  </button>
+                </form>
+              </div>
+            )}
           </aside>
-        </div>
-      )}
-    </div>
-  );
+        )}
+
+        <footer className="meet-bar">
+          <div className="meet-bar-left">
+            <span className="meet-title">{meeting.title}</span>
+            <MeetingTimer startedAt={meeting.started_at} />
+          </div>
+          <div
+            className="meet-bar-center"
+            role="toolbar"
+            aria-label="Meeting controls"
+          >
+            <IconButton
+              icon={hasMic && room.micOn ? "mic" : "micOff"}
+              label={
+                !hasMic
+                  ? "No microphone"
+                  : room.micOn
+                    ? "Mute mic"
+                    : "Unmute mic"
+              }
+              pressed={hasMic ? !room.micOn : undefined}
+              variant={room.micOn ? "" : "off"}
+              disabled={!hasMic}
+              onClick={() => clientRef.current.setMicEnabled(!room.micOn)}
+            />
+            <IconButton
+              icon={hasCamera && room.cameraOn ? "camera" : "cameraOff"}
+              label={
+                !hasCamera
+                  ? "No camera"
+                  : room.cameraOn
+                    ? "Turn camera off"
+                    : "Turn camera on"
+              }
+              pressed={hasCamera ? !room.cameraOn : undefined}
+              variant={room.cameraOn ? "" : "off"}
+              disabled={!hasCamera}
+              onClick={() => clientRef.current.setCameraEnabled(!room.cameraOn)}
+            />
+            <IconButton
+              icon={room.sharing ? "stopPresent" : "present"}
+              label={room.sharing ? "Stop sharing" : "Share screen"}
+              tooltip={
+                !canShare
+                  ? SCREEN_UNSUPPORTED
+                  : room.sharing
+                    ? "Stop presenting"
+                    : "Present now"
+              }
+              pressed={canShare ? Boolean(room.sharing) : undefined}
+              variant={room.sharing ? "active" : ""}
+              disabled={!canShare || !joined}
+              onClick={toggleShare}
+            />
+            <IconButton
+              icon="chat"
+              label="Chat"
+              tooltip="Chat with everyone"
+              pressed={panel === "chat"}
+              variant={panel === "chat" ? "active" : ""}
+              onClick={() => togglePanel("chat")}
+            />
+            <IconButton
+              icon="people"
+              label="Participants"
+              tooltip="Show everyone"
+              pressed={panel === "people"}
+              variant={panel === "people" ? "active" : ""}
+              badge={participants.length}
+              onClick={() => togglePanel("people")}
+            />
+            <IconButton
+              icon="leave"
+              label="Leave"
+              tooltip="Leave call"
+              className="meet-leave"
+              onClick={leave}
+            />
+          </div>
+          <div className="meet-bar-right">
+            <div className="meet-popover-anchor">
+              <IconButton
+                icon="info"
+                label="Meeting details"
+                pressed={infoOpen}
+                variant={infoOpen ? "active" : ""}
+                onClick={() => {
+                  setInfoOpen((open) => !open);
+                  setCopied(false);
+                }}
+              />
+              {infoOpen && (
+                <div
+                  className="meet-popover stack"
+                  role="dialog"
+                  aria-label="Meeting info"
+                >
+                  <div>
+                    <h2>{meeting.title}</h2>
+                    <p className="muted">{meeting.course_name}</p>
+                  </div>
+                  <p className="meet-link">{meeting.share_url}</p>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={copyLink}
+                  >
+                    <Icon name="copy" size={16} />
+                    {copied ? "Link copied" : "Copy meeting link"}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </footer>
+      </div>
+    );
+  }
 }
