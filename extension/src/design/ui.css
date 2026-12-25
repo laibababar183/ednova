@@ -9,6 +9,8 @@
  *   surfaces: .card .notice .notice.error .chip(.chip-success|-warning|-danger) .loading
  *   sync status (FR-012): .sync.sync-{pending|syncing|success|failed}
  *   course tools: .tabs .tab .message-list .message(.user|.assistant|.insufficient) .sources .ai-label
+ *   courses: .course-grid .course-tile (.course-tile-head/-link/-body/-actions) .tile-icon-link
+ *   people: .avatar (.avatar-lg) for a user's initial
  */
 
 *,
@@ -650,5 +652,158 @@ button.tab.active:hover {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/*
+ * Course tiles (dashboard; same look as the extension course cards): teal band on top, name and section,
+ * sync chip, materials, actions in the footer. The name link stretches over the whole tile; footer actions
+ * sit above it, so "Sync now" never opens the course.
+ */
+.course-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+
+.course-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 220px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-top: 4px solid var(--color-primary);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  transition:
+    transform var(--duration-fast) var(--easing),
+    box-shadow var(--duration-fast) var(--easing),
+    border-color var(--duration-fast) var(--easing);
+}
+
+.course-tile:hover {
+  transform: translateY(-2px);
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-md);
+}
+
+.course-tile-head {
+  padding: var(--space-4) var(--space-4) var(--space-2);
+}
+
+.course-tile-head h3 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.course-tile-head .muted {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-sm);
+}
+
+.course-tile-link {
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.course-tile-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-lg);
+}
+
+.course-tile-link:hover {
+  color: var(--color-primary);
+}
+
+.course-tile-link:focus-visible {
+  outline: none;
+}
+
+.course-tile-link:focus-visible::after {
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--focus-offset);
+}
+
+.course-tile-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: 0 var(--space-4) var(--space-3);
+}
+
+.course-tile-body p {
+  margin: 0;
+}
+
+.course-tile-body .muted {
+  font-size: var(--text-sm);
+}
+
+.course-tile-actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.course-tile-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 32px;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.tile-icon-link {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-left: auto;
+  border-radius: var(--radius-pill);
+  color: var(--color-muted);
+}
+
+.tile-icon-link:hover {
+  background: var(--color-surface-2);
+  color: var(--color-primary);
+}
+
+/* A user's initial in a circle (top bar account button, account menu) */
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.avatar-lg {
+  width: 40px;
+  height: 40px;
+  font-size: var(--text-lg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .course-tile,
+  .course-tile:hover {
+    transition: none;
+    transform: none;
   }
 }

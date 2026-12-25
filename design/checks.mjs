@@ -54,6 +54,8 @@ export const CONTRAST_PAIRS = [
   ["color-on-navy", "color-navy", 4.5],
   ["color-on-navy-muted", "color-navy", 4.5],
   ["color-accent-on-navy", "color-navy", 4.5],
+  // EDNOVA logo: navy "E" on the teal tile (top bar of the website and the extension)
+  ["color-navy", "color-accent-on-navy", 4.5],
   ["color-on-bubble-user", "color-bubble-user", 4.5],
   ["color-on-navy-muted", "color-bubble-user", 4.5],
   ["color-success", "color-surface", 4.5],
