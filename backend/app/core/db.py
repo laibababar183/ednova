@@ -54,6 +54,10 @@ def ensure_indexes(db: Database) -> None:
     db.quiz_attempts.create_index([("user_id", ASCENDING), ("course_id", ASCENDING), ("attempted_at", ASCENDING)])
     db.quiz_attempts.create_index("quiz_id")
     db.study_notes.create_index([("user_id", ASCENDING), ("course_id", ASCENDING), ("created_at", ASCENDING)])
+    # M-04 meetings (SRS 4.4 Meeting): unique share token, host lookups, participant records (FR-021)
+    db.meetings.create_index("link_token", unique=True)
+    db.meetings.create_index("host_user_id")
+    db.meetings.create_index("participants.user_id")
 
 
 def try_ensure_indexes(db: Database) -> None:

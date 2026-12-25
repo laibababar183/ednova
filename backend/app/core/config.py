@@ -59,6 +59,15 @@ class Settings(BaseSettings):
 
     whisper_api_key: str = ""
 
+    # M-04 meetings (FR-013..FR-017). TBD-04 decided: FastAPI WebSocket signaling, mesh P2P, max 6 people.
+    meeting_max_participants: int = 6
+    meeting_create_rate_per_minute: int = 5  # API-10 429
+    # ICE servers: Google public STUN; TURN (free tier) only from .env, served to meeting members only
+    stun_urls: str = "stun:stun.l.google.com:19302"
+    turn_urls: str = ""
+    turn_username: str = ""
+    turn_credential: str = ""
+
     # M-03 knowledge-base sync (FR-010..FR-012). Decided values for TBD-01/02/03 (see CLAUDE.md).
     sync_enabled: bool = True
     sync_interval_minutes: int = 30
@@ -85,6 +94,7 @@ class Settings(BaseSettings):
             "pinecone": bool(self.pinecone_api_key),
             "groq": bool(self.groq_api_key and self.groq_model),
             "whisper": bool(self.whisper_api_key),
+            "turn": bool(self.turn_urls and self.turn_username and self.turn_credential),
         }
 
 

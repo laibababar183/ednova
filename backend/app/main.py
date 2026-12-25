@@ -14,6 +14,7 @@ from app.api.routes.chat import router as chat_router
 from app.api.routes.courses import router as courses_router
 from app.api.routes.google import router as google_router
 from app.api.routes.health import router as health_router
+from app.api.routes.meetings import router as meetings_router
 from app.api.routes.settings import router as settings_router
 from app.api.routes.study import router as study_router
 from app.api.routes.sync import router as sync_router
@@ -27,6 +28,7 @@ from app.core.errors import (
     unhandled_exception_handler,
     validation_error_handler,
 )
+from app.services.signaling import MeetingHub
 from app.workers.scheduler import start_scheduler, stop_scheduler
 
 
@@ -50,6 +52,8 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     app = FastAPI(title="EDNOVA API", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.db = db if db is not None else create_database(settings)
+    # M-04 signaling rooms (in memory, one backend process; TBD-04)
+    app.state.meeting_hub = MeetingHub()
 
     app.add_middleware(CorrelationIdMiddleware)
     app.add_middleware(
@@ -73,6 +77,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     app.include_router(study_router)
     app.include_router(settings_router)
     app.include_router(account_router)
+    app.include_router(meetings_router)
     return app
 
 

@@ -27,6 +27,9 @@ langchain-text-splitters==1.2.0
 groq==1.7.0
 pinecone==11.0.0
 
+# M-04 signaling: cancel-safe cleanup (already installed with Starlette; imported directly)
+anyio==4.16.0
+
 # Knowledge-base sync (FR-010, FR-011)
 apscheduler==3.11.3
 pypdf==7.3.1
