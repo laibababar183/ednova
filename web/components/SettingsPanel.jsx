@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { apiRequest } from "@/lib/api";
 import { clearToken } from "@/lib/auth";
+import { DEFAULT_THEME, getTheme, saveTheme } from "@/lib/theme";
 
 // Har destructive action ka confirmation text: kya mitega aur kya bachega (UC-14 step 3, UC-15 step 3)
 const ACTIONS = {
@@ -29,7 +30,8 @@ const ACTIONS = {
 };
 
 /**
- * Account settings (FR-025): Google connection, notifications, disconnect aur deletion (FR-004).
+ * Account settings (FR-025): Google connection, theme (website par default dark, sirf isi browser mein),
+ * notifications, disconnect aur deletion (FR-004).
  * Har destructive action se pehle ConfirmDialog (BR-03). Session expire ho to onSignedOut().
  */
 export default function SettingsPanel({ onSignedOut }) {
@@ -39,6 +41,9 @@ export default function SettingsPanel({ onSignedOut }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
   const [accountDeleted, setAccountDeleted] = useState(false);
+  // Website theme (default dark; sirf isi browser mein, backend ko nahi jata)
+  const [theme, setTheme] = useState(DEFAULT_THEME);
+  useEffect(() => setTheme(getTheme()), []);
 
   /** Backend se settings laata hai (API-15). */
   const load = useCallback(async () => {
@@ -155,6 +160,23 @@ export default function SettingsPanel({ onSignedOut }) {
             </button>
           </>
         )}
+      </section>
+
+      <section className="card stack" aria-labelledby="appearance-heading">
+        <h2 id="appearance-heading">Appearance</h2>
+        <div className="field">
+          <label htmlFor="theme-select">Theme</label>
+          <select
+            id="theme-select"
+            value={theme}
+            onChange={(e) => setTheme(saveTheme(e.target.value))}
+          >
+            <option value="dark">Dark (default)</option>
+            <option value="light">Light</option>
+            <option value="system">Same as my device</option>
+          </select>
+        </div>
+        <p className="hint">Saved in this browser only.</p>
       </section>
 
       <section className="card stack" aria-labelledby="notifications-heading">

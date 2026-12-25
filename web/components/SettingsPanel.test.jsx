@@ -160,3 +160,24 @@ describe("SettingsPanel (FR-025, FR-004)", () => {
     await vi.waitFor(() => expect(onSignedOut).toHaveBeenCalled());
   });
 });
+
+describe("SettingsPanel theme (website default dark)", () => {
+  it("starts on Dark, switches to Light and Same as my device, and only saves in this browser", async () => {
+    window.localStorage.removeItem("ednova_theme");
+    document.documentElement.setAttribute("data-theme", "dark");
+    const { calls } = mockFetch({ "GET /api/settings": { body: SETTINGS } });
+    await renderLoaded();
+    const select = screen.getByLabelText("Theme");
+    expect(select.value).toBe("dark");
+    fireEvent.change(select, { target: { value: "light" } });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(window.localStorage.getItem("ednova_theme")).toBe("light");
+    fireEvent.change(select, { target: { value: "system" } });
+    expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
+    expect(screen.getByLabelText("Theme").value).toBe("system");
+    // backend ko koi request nahi
+    expect(calls.filter((c) => c.method !== "GET")).toHaveLength(0);
+    document.documentElement.setAttribute("data-theme", "dark");
+    window.localStorage.removeItem("ednova_theme");
+  });
+});
