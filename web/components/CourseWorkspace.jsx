@@ -101,9 +101,13 @@ export default function CourseWorkspace({
   const { course, documents } = state;
   return (
     <div className="stack">
-      <div className="row spread page-header">
+      {/* Course banner (design system): teal patti, naam, section aur aakhri update; actions daayen */}
+      <header className="course-banner">
         <div className="course-title">
           <h1>{course.name}</h1>
+          {course.section && (
+            <p className="course-section">Section {course.section}</p>
+          )}
           <p className="muted">
             {course.last_synced_at
               ? `Course content last updated ${new Date(course.last_synced_at).toLocaleString()}`
@@ -111,7 +115,7 @@ export default function CourseWorkspace({
             {course.sync_status === "syncing" && " · Updating now…"}
           </p>
         </div>
-        <div className="row">
+        <div className="row course-banner-actions">
           <button
             type="button"
             onClick={() =>
@@ -125,7 +129,7 @@ export default function CourseWorkspace({
           </button>
           <Link href="/dashboard">Back to dashboard</Link>
         </div>
-      </div>
+      </header>
 
       {meetingForm && (
         <form

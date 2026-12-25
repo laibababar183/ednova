@@ -1,4 +1,4 @@
-// M-04 meeting room icons: inline SVG (koi icon library ya remote asset nahi; rang currentColor se, tokens).
+// Website icons (M-04 meeting room aur app shell): inline SVG (koi icon library ya remote asset nahi; rang currentColor se, tokens).
 
 const PATHS = {
   mic: (
@@ -58,6 +58,38 @@ const PATHS = {
     <>
       <rect x="9" y="9" width="11" height="11" rx="2" />
       <path d="M5 15V5a1 1 0 0 1 1-1h9" />
+    </>
+  ), // App shell (top bar, sidebar, course tiles)
+  menu: <path d="M4 6h16M4 12h16M4 18h16" />,
+  home: (
+    <>
+      <path d="M4 11 12 4l8 7" />
+      <path d="M6 10v10h12V10" />
+    </>
+  ),
+  settings: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" />
+    </>
+  ),
+  signOut: (
+    <>
+      <path d="M14 4h5v16h-5" />
+      <path d="M10 8l-4 4 4 4M6 12h10" />
+    </>
+  ),
+  refresh: (
+    <>
+      <path d="M20 11a8 8 0 0 0-14.3-4.3L4 9" />
+      <path d="M4 4v5h5M4 13a8 8 0 0 0 14.3 4.3L20 15" />
+      <path d="M20 20v-5h-5" />
+    </>
+  ),
+  external: (
+    <>
+      <path d="M14 4h6v6M20 4l-9 9" />
+      <path d="M18 14v6H4V6h6" />
     </>
   ),
 };

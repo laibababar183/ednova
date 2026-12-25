@@ -1,10 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import CourseList from "@/components/CourseList";
 import { apiRequest } from "@/lib/api";
-import { clearToken } from "@/lib/auth";
 
 // FR-012: course pending/syncing ho to itne waqfe se status refresh; zyada se zyada itni dafa (5 minute)
 const POLL_INTERVAL_MS = 10000;
@@ -151,12 +149,6 @@ export default function Dashboard({
     }
   }
 
-  /** Session token mita kar sign in page par bhejta hai. */
-  function signOut() {
-    clearToken();
-    onSignedOut();
-  }
-
   if (state.status === "loading")
     return (
       <p className="loading" role="status">
@@ -176,14 +168,10 @@ export default function Dashboard({
 
   return (
     <div className="stack">
-      <header className="row spread page-header">
+      {/* Settings aur Sign out ab app shell (sidebar, avatar menu) mein hain */}
+      <header className="page-header">
         <h1>Welcome, {state.user.name}</h1>
-        <nav className="row">
-          <Link href="/settings">Settings</Link>
-          <button type="button" className="secondary" onClick={signOut}>
-            Sign out
-          </button>
-        </nav>
+        <p className="muted">Your Google Classroom courses and study tools.</p>
       </header>
 
       <section className="card stack" aria-labelledby="google-heading">

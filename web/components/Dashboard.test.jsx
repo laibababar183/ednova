@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getToken, setToken } from "@/lib/auth";
+import { setToken } from "@/lib/auth";
 import { mockFetch } from "@/test-utils/fetchMock";
 import Dashboard from "./Dashboard";
 
@@ -82,7 +82,10 @@ describe("Dashboard (FR-023)", () => {
     ).toBeTruthy();
     expect(screen.getByText("Section A")).toBeTruthy();
     expect(screen.getByText("Waiting for first sync")).toBeTruthy();
-    expect(screen.getByText(/Up to date · Last updated/)).toBeTruthy();
+    // Tile: status chip aur aakhri kamyab update alag line mein, materials ki ginti bhi
+    expect(screen.getByText("Up to date")).toBeTruthy();
+    expect(screen.getAllByText(/^Last updated /)).toHaveLength(1);
+    expect(screen.getByText("Not updated yet")).toBeTruthy();
   });
 
   it("asks to reconnect when Google access expired", async () => {
@@ -125,15 +128,6 @@ describe("Dashboard (FR-023)", () => {
     expect(await screen.findByText("Google is not responding.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
-
-  it("signs out by clearing the session", async () => {
-    mockFetch(dashboardRoutes(CONNECTED));
-    const onSignedOut = vi.fn();
-    render(<Dashboard onSignedOut={onSignedOut} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
-    expect(getToken()).toBeNull();
-    expect(onSignedOut).toHaveBeenCalled();
-  });
 });
 
 describe("Dashboard course sync (FR-012, M-03)", () => {
@@ -152,9 +146,9 @@ describe("Dashboard course sync (FR-012, M-03)", () => {
       ]),
     );
     render(<Dashboard onSignedOut={vi.fn()} />);
-    expect(
-      await screen.findByText(/Last update failed · Last updated/),
-    ).toBeTruthy();
+    // BR-05: fail hone par bhi aakhri kamyab update ka waqt dikhta hai
+    expect(await screen.findByText("Last update failed")).toBeTruthy();
+    expect(screen.getByText(/^Last updated /)).toBeTruthy();
     expect(screen.getByText(/Google Classroom is busy right now/)).toBeTruthy();
   });
 
