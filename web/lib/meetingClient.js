@@ -54,6 +54,7 @@ function browserFactories() {
  * { status: connecting|joined|closed, selfId, participants, remoteStreams, remoteScreens, peerMedia,
  *   speaking, messages, error, peerErrors, micOn, cameraOn, sharing, screenStream, selfCapture }
  * `selfCapture`: presenter isi meeting tab ko share kar raha hai (preview ki jagah card, FR-015).
+ * `mutedByHostCount`: host ne kitni dafa mera mic band karwaya (har nayi dafa room notice dikhata hai, FR-017).
  * Kai log ek saath share kar sakte hain; stage par sab se nayi share aati hai. Is liye har share ka shuru
  * hone ka waqt rakha jata hai: apna `screenStartedAt`, aur remote ka `peerMedia[id].screenStartedAt`.
  * Message mein `screen.age` (share kitni der se chal rahi, ms) jata hai; lene wala apni ghari par
@@ -113,6 +114,7 @@ export class MeetingClient {
       screenStream: null,
       selfCapture: false,
       screenStartedAt: null,
+      mutedByHostCount: 0,
     };
   }
 
@@ -240,6 +242,8 @@ export class MeetingClient {
       this.closePeer(message.peer_id);
     } else if (message.type === "peer_removed") {
       this.handleRemoved(message.peer_id);
+    } else if (message.type === "muted_by_host") {
+      this.handleMutedByHost();
     } else if (message.type === "signal") {
       this.handleSignal(message.from, message.data);
     } else if (message.type === "error") {
@@ -270,6 +274,15 @@ export class MeetingClient {
       status: "closed",
       error: { code: "meeting_removed", message: CLOSE_MESSAGES[4403] },
     });
+  }
+
+  /**
+   * Host ne mera mic band karwaya (FR-017, BR-06: server sirf host ki request par bhejta hai). Mic band, sab
+   * ko nayi halat, aur room notice dikhata hai. User baad mein khud unmute kar sakta hai (user ka faisla).
+   */
+  handleMutedByHost() {
+    this.setMicEnabled(false);
+    this.update({ mutedByHostCount: this.state.mutedByHostCount + 1 });
   }
 
   /** Socket band: apni marzi (leave) ke ilawa har band hona saaf error dikhata hai (FR-016). */

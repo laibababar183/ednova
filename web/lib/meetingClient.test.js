@@ -315,6 +315,49 @@ describe("MeetingClient media controls (FR-015, UC-10 3a)", () => {
   });
 });
 
+describe("MeetingClient host actions on me (FR-017)", () => {
+  it("the host's mute turns my mic off, tells everyone and can be undone by me", async () => {
+    const stream = cameraStream();
+    const { client, socket } = await setup({
+      localStream: stream,
+      peers: [HOST, OTHER],
+    });
+    socket.sent.length = 0;
+    socket.receive({ type: "muted_by_host" });
+    expect(stream.getAudioTracks()[0].enabled).toBe(false);
+    expect(client.state).toMatchObject({ micOn: false, mutedByHostCount: 1 });
+    expect(mediaSent(socket).map((m) => [m.to, m.data.media.mic])).toEqual([
+      ["p-host", false],
+      ["p-other", false],
+    ]);
+    client.setMicEnabled(true);
+    expect(client.state.micOn).toBe(true);
+    socket.receive({ type: "muted_by_host" });
+    expect(client.state.mutedByHostCount).toBe(2);
+  });
+
+  it("when the host ends the meeting, everything closes with the server's reason", async () => {
+    const stream = cameraStream();
+    const { client, socket, pcs } = await setup({
+      localStream: stream,
+      peers: [HOST],
+    });
+    socket.receive({
+      type: "error",
+      code: "meeting_ended",
+      message: "The host ended this meeting.",
+    });
+    socket.serverClose(4410);
+    expect(client.state.status).toBe("closed");
+    expect(client.state.error).toEqual({
+      code: "meeting_ended",
+      message: "The host ended this meeting.",
+    });
+    expect(pcs[0].closed).toBe(true);
+    expect(stream.getTracks().every((t) => t.stopped)).toBe(true);
+  });
+});
+
 describe("MeetingClient chat over data channels (FR-016)", () => {
   it("sends chat to open channels and shows incoming messages with the sender name", async () => {
     const { client, pcs } = await setup({ peers: [HOST, OTHER] });

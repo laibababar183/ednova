@@ -98,13 +98,13 @@ function renderRoom(options = {}) {
 }
 
 /** Lobby se join karke server ka welcome deta hai. */
-async function joinWith(created, peers = [HOST]) {
+async function joinWith(created, peers = [HOST], you = ME) {
   fireEvent.click(await screen.findByRole("button", { name: "Join meeting" }));
   await waitFor(() => expect(created.sockets).toHaveLength(1));
   const socket = created.sockets[0];
   await act(async () => {
     socket.open();
-    socket.receive({ type: "welcome", peer_id: ME.peer_id, you: ME, peers });
+    socket.receive({ type: "welcome", peer_id: ME.peer_id, you, peers });
     await flush();
   });
   return socket;
@@ -1074,6 +1074,219 @@ describe("MeetingRoom leaving, removal and errors (FR-016, FR-017)", () => {
     expect(stream.getTracks().every((t) => t.stopped)).toBe(true);
     expect(created.pcs[0].closed).toBe(true);
     expect(socket.closedWith).toBe(1000);
+  });
+});
+
+const ME_HOST = { ...ME, is_host: true };
+const DUA = { peer_id: "p-dua", user_id: "u4", name: "Dua", is_host: false };
+const action = (userId, kind) =>
+  `POST /api/meetings/${LINK}/participants/${userId}/${kind}`;
+
+/** Main (Sara) host ke taur par join karti hoon; Bilal aur Dua andar hain. */
+async function joinAsHost(extraRoutes = {}, options = {}) {
+  const fetchMock = mockFetch(routes(extraRoutes));
+  const rendered = renderRoom(options);
+  const socket = await joinWith(rendered.created, [OTHER, DUA], ME_HOST);
+  return { ...rendered, socket, calls: fetchMock.calls };
+}
+
+describe("MeetingRoom host controls (FR-017, BR-06)", () => {
+  it("only the host sees Mute and Remove for other participants", async () => {
+    await joinAsHost();
+    fireEvent.click(btn("Participants"));
+    expect(btn("Mute Bilal")).toBeTruthy();
+    expect(btn("Remove Dua")).toBeTruthy();
+    // apne liye nahi
+    expect(screen.queryByRole("button", { name: "Mute Sara" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove Sara" })).toBeNull();
+    cleanup();
+
+    mockFetch(routes());
+    const { created } = renderRoom();
+    await joinWith(created, [HOST, OTHER]);
+    fireEvent.click(btn("Participants"));
+    expect(
+      screen.queryByRole("button", { name: /^Mute (Host Ali|Bilal)$/ }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /^Remove (Host Ali|Bilal)$/ }),
+    ).toBeNull();
+  });
+
+  it("mutes a participant through the server; an already muted mic cannot be muted again", async () => {
+    const { calls, socket } = await joinAsHost({
+      [action("u3", "mute")]: { body: { user_id: "u3", action: "muted" } },
+    });
+    fireEvent.click(btn("Participants"));
+    await act(async () => {
+      fireEvent.click(btn("Mute Bilal"));
+    });
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual(
+      [`/api/meetings/${LINK}/participants/u3/mute`],
+    );
+    expect(calls.at(-1).headers.Authorization).toBe("Bearer jwt-abc");
+    // Dua ne mic band kar diya: Mute button band
+    await peerMedia(socket, "p-dua", {
+      mic: false,
+      camera: true,
+      screen: { on: false, mid: "2", age: null },
+    });
+    expect(btn("Mute Dua").disabled).toBe(true);
+  });
+
+  it("asks before removing someone and calls the server only after confirming", async () => {
+    const { calls } = await joinAsHost({
+      [action("u3", "remove")]: { body: { user_id: "u3", action: "removed" } },
+    });
+    fireEvent.click(btn("Participants"));
+    fireEvent.click(btn("Remove Bilal"));
+    const dialog = screen.getByRole("dialog", { name: "Remove Bilal?" });
+    expect(dialog.textContent).toMatch(
+      /won't be able to rejoin with this link/,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Remove Bilal?" })).toBeNull();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+
+    fireEvent.click(btn("Remove Bilal"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    });
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual(
+      [`/api/meetings/${LINK}/participants/u3/remove`],
+    );
+    expect(screen.queryByRole("dialog", { name: "Remove Bilal?" })).toBeNull();
+  });
+
+  it("shows the server's reason when a host action is refused", async () => {
+    await joinAsHost({
+      [action("u3", "remove")]: {
+        status: 403,
+        body: {
+          error: "not_meeting_host",
+          message: "Only the meeting host can do this.",
+        },
+      },
+    });
+    fireEvent.click(btn("Participants"));
+    fireEvent.click(btn("Remove Bilal"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    });
+    expect(screen.getByRole("alert").textContent).toMatch(
+      "Only the meeting host can do this.",
+    );
+    // meeting jaari: stage abhi bhi hai
+    expect(stage()).toBeTruthy();
+  });
+
+  it("the host's Leave opens a menu: leave keeps the meeting, end asks first and ends it for everyone", async () => {
+    const stream = cameraStream();
+    const { calls, created, socket } = await joinAsHost(
+      {
+        [`POST /api/meetings/${LINK}/end`]: {
+          body: {
+            ...MEETING,
+            status: "ended",
+            ended_at: "2026-12-25T10:30:00Z",
+          },
+        },
+      },
+      { getUserMedia: vi.fn(async () => stream) },
+    );
+    fireEvent.click(btn("Leave"));
+    const menu = screen.getByRole("group", { name: "Leave options" });
+    expect(btn("Leave").getAttribute("aria-pressed")).toBe("true");
+    expect(menu.textContent).toMatch(/Leave meeting/);
+    // Escape menu band karta hai
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Leave options" })).toBeNull();
+
+    fireEvent.click(btn("Leave"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "End meeting for everyone" }),
+    );
+    expect(
+      screen.getByRole("dialog", { name: "End the meeting for everyone?" }),
+    ).toBeTruthy();
+    expect(calls.some((c) => c.path.endsWith("/end"))).toBe(false);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "End meeting" }));
+    });
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual(
+      [`/api/meetings/${LINK}/end`],
+    );
+    expect(
+      await screen.findByText("You ended the meeting for everyone."),
+    ).toBeTruthy();
+    expect(stream.getTracks().every((t) => t.stopped)).toBe(true);
+    expect(created.pcs.every((pc) => pc.closed)).toBe(true);
+    expect(socket.closedWith).toBe(1000);
+    expect(screen.queryByRole("button", { name: "Rejoin" })).toBeNull();
+  });
+
+  it("the host can still just leave without ending the meeting", async () => {
+    const { calls } = await joinAsHost();
+    fireEvent.click(btn("Leave"));
+    fireEvent.click(screen.getByRole("button", { name: "Leave meeting" }));
+    expect(screen.getByText("You left the meeting.")).toBeTruthy();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+});
+
+describe("MeetingRoom when the host acts on me (FR-017)", () => {
+  it("turns my mic off with a notice when the host mutes me, and I can unmute again", async () => {
+    mockFetch(routes());
+    const stream = cameraStream();
+    const { created } = renderRoom({ getUserMedia: vi.fn(async () => stream) });
+    const socket = await joinWith(created);
+    socket.sent.length = 0;
+    await act(async () => socket.receive({ type: "muted_by_host" }));
+    expect(stream.getAudioTracks()[0].enabled).toBe(false);
+    expect(btn("Unmute mic")).toBeTruthy();
+    expect(
+      screen.getByText(/The host muted your microphone/, { selector: "p" }),
+    ).toBeTruthy();
+    // doosron ko meri nayi halat gayi
+    expect(socket.sent.filter((m) => m.data?.media).at(-1).data.media.mic).toBe(
+      false,
+    );
+
+    fireEvent.click(btn("Unmute mic"));
+    expect(stream.getAudioTracks()[0].enabled).toBe(true);
+    const notice = screen
+      .getByText(/The host muted your microphone/, { selector: "p" })
+      .closest(".meet-toast");
+    fireEvent.click(notice.querySelector('button[aria-label="Dismiss"]'));
+    expect(
+      screen.queryByText(/The host muted your microphone/, { selector: "p" }),
+    ).toBeNull();
+    // dobara mute ho to notice phir aata hai
+    await act(async () => socket.receive({ type: "muted_by_host" }));
+    expect(
+      screen.getByText(/The host muted your microphone/, { selector: "p" }),
+    ).toBeTruthy();
+  });
+
+  it("shows that the host ended the meeting, with no rejoin, and stops my media", async () => {
+    mockFetch(routes());
+    const stream = cameraStream();
+    const { created } = renderRoom({ getUserMedia: vi.fn(async () => stream) });
+    const socket = await joinWith(created);
+    await act(async () => {
+      socket.receive({
+        type: "error",
+        code: "meeting_ended",
+        message: "The host ended this meeting.",
+      });
+      socket.serverClose(4410);
+    });
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The host ended this meeting.",
+    );
+    expect(screen.queryByRole("button", { name: "Rejoin" })).toBeNull();
+    expect(stream.getTracks().every((t) => t.stopped)).toBe(true);
+    expect(created.pcs[0].closed).toBe(true);
   });
 });
 

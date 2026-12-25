@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiRequest } from "@/lib/api";
 import { getToken } from "@/lib/auth";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import Icon from "@/components/meeting/Icon";
 import MeetingTile, {
   ScreenStage,
@@ -103,6 +104,11 @@ const SHARE_DENIED =
   "Screen sharing was blocked or cancelled. To present, choose what to share and allow it when the browser asks.";
 const SHARE_FAILED = "Screen sharing could not be started. Please try again.";
 
+// Host controls (FR-017, BR-06): server check karta hai; yahan sirf saaf messages
+const MUTED_BY_HOST =
+  "The host muted your microphone. You can unmute when you need to speak.";
+const HOST_ACTION_FAILED = "That didn't work. Please try again.";
+
 /** Server ke started_at se chalta hua timer (FR-016). */
 function MeetingTimer({ startedAt }) {
   const [now, setNow] = useState(() => Date.now());
@@ -174,7 +180,8 @@ function CenterCard({ children }) {
  * site header ke baghair. Share ke waqt bara stage (presenter ko bhi) aur right mein tiles ka column.
  * Kai log ek saath share kar sakte hain: stage par sab se nayi share, baqi shares column mein chhoti tiles
  * (click se sirf apni screen par swap); share karne walon ke camera tiles bhi column mein rehte hain.
- * Host controls (FR-017) full M-04 mein; abhi `peer_removed` aur meeting-ended ka client handling.
+ * Host controls (FR-017, BR-06): host ko people panel mein Mute/Remove aur Leave menu mein "End meeting for
+ * everyone"; har action server par host check ke saath (API-12 aur remove/mute endpoints).
  * `deps` tests ke liye: { getUserMedia, getDisplayMedia, createSocket, createPeerConnection, createMediaStream }.
  */
 export default function MeetingRoom({ link, onSignedOut, deps }) {
@@ -191,6 +198,12 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
   const [copied, setCopied] = useState(false);
   const [chatText, setChatText] = useState("");
   const [localStream, setLocalStream] = useState(null);
+  // FR-017 host controls: confirm dialog ({ kind: "remove", participant } | { kind: "end" }), Leave menu
+  const [confirm, setConfirm] = useState(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [leaveMenuOpen, setLeaveMenuOpen] = useState(false);
+  const [hostNotice, setHostNotice] = useState(null);
+  const [mutedSeen, setMutedSeen] = useState(0);
   const clientRef = useRef(null);
   const captureHandleRef = useRef(null);
   const env = { ...browserDeps(), ...deps };
@@ -313,6 +326,53 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
     setPhase({ name: "left" });
   };
 
+  /** Host action ka REST call (FR-017, API-12); server host check karta hai (BR-06). */
+  const hostRequest = async (path) => {
+    try {
+      await apiRequest(`/api/meetings/${encodeURIComponent(link)}${path}`, {
+        method: "POST",
+      });
+      return true;
+    } catch (err) {
+      if (err.status === 401) {
+        onSignedOut();
+        return false;
+      }
+      setHostNotice(err.message || HOST_ACTION_FAILED);
+      return false;
+    }
+  };
+
+  /** Host kisi participant ka mic band karwata hai (FR-017). */
+  const muteParticipant = (participant) => {
+    setHostNotice(null);
+    hostRequest(
+      `/participants/${encodeURIComponent(participant.user_id)}/mute`,
+    );
+  };
+
+  /** Confirm dialog ka "haan": participant remove ya meeting sab ke liye khatam (FR-017, API-12). */
+  const confirmHostAction = async () => {
+    if (!confirm) return;
+    setConfirmBusy(true);
+    setHostNotice(null);
+    const done =
+      confirm.kind === "end"
+        ? await hostRequest("/end")
+        : await hostRequest(
+            `/participants/${encodeURIComponent(confirm.participant.user_id)}/remove`,
+          );
+    setConfirmBusy(false);
+    setConfirm(null);
+    if (done && confirm.kind === "end") {
+      clientRef.current?.leave();
+      clientRef.current = null;
+      setLocalStream(null);
+      setPanel(null);
+      setPhase({ name: "ended" });
+    }
+  };
+
   /** Present shuru/band (FR-015); deny ya cancel par wajah, API na ho to button disabled. */
   const toggleShare = async () => {
     const client = clientRef.current;
@@ -363,10 +423,11 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
     }
   };
 
-  /** Escape: popover, phir panel band. */
+  /** Escape: popover/Leave menu, phir panel band (confirm dialog apna Escape khud sambhalta hai). */
   const onKeyDown = (event) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || confirm) return;
     if (infoOpen) setInfoOpen(false);
+    else if (leaveMenuOpen) setLeaveMenuOpen(false);
     else if (panel) setPanel(null);
   };
 
@@ -407,9 +468,9 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
     if (phase.name === "error") {
       return (
         <CenterCard>
-          <p className="alert" role="alert">
-            {phase.message}
-          </p>
+          <div className="notice error" role="alert">
+            <p>{phase.message}</p>
+          </div>
           <Link href="/dashboard">Back to dashboard</Link>
         </CenterCard>
       );
@@ -452,6 +513,15 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
             </button>
             <Link href="/dashboard">Back to dashboard</Link>
           </div>
+        </CenterCard>
+      );
+    }
+    if (phase.name === "ended") {
+      return (
+        <CenterCard>
+          <h1>{meeting.title}</h1>
+          <p role="status">You ended the meeting for everyone.</p>
+          <Link href="/dashboard">Back to dashboard</Link>
         </CenterCard>
       );
     }
@@ -504,6 +574,7 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
     const shares = activeShares(room);
     const presenter = pickStage(shares, pin);
     const sideShares = shares.filter((sh) => sh !== presenter).reverse();
+    const isHost = Boolean(room?.self?.is_host);
     const hasMic = Boolean(localStream?.getAudioTracks().length);
     const hasCamera = Boolean(localStream?.getVideoTracks().length);
 
@@ -550,6 +621,22 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
         kind: "warning",
         text: SCREEN_UNSUPPORTED,
         dismiss: () => setUnsupportedDismissed(true),
+      });
+    }
+    if (room?.mutedByHostCount > mutedSeen) {
+      notices.push({
+        id: "muted-by-host",
+        kind: "warning",
+        text: MUTED_BY_HOST,
+        dismiss: () => setMutedSeen(room.mutedByHostCount),
+      });
+    }
+    if (hostNotice) {
+      notices.push({
+        id: "host-action",
+        kind: "error",
+        text: hostNotice,
+        dismiss: () => setHostNotice(null),
       });
     }
     if (shareNotice) {
@@ -676,6 +763,29 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
                           <Icon name="micOff" size={14} />
                         </span>
                       )}
+                      {isHost && !self && (
+                        <span className="meet-person-actions">
+                          <button
+                            type="button"
+                            className="secondary"
+                            aria-label={`Mute ${p.name}`}
+                            disabled={micOff}
+                            onClick={() => muteParticipant(p)}
+                          >
+                            Mute
+                          </button>
+                          <button
+                            type="button"
+                            className="danger"
+                            aria-label={`Remove ${p.name}`}
+                            onClick={() =>
+                              setConfirm({ kind: "remove", participant: p })
+                            }
+                          >
+                            Remove
+                          </button>
+                        </span>
+                      )}
                     </li>
                   );
                 })}
@@ -784,13 +894,57 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
               badge={participants.length}
               onClick={() => togglePanel("people")}
             />
-            <IconButton
-              icon="leave"
-              label="Leave"
-              tooltip="Leave call"
-              className="meet-leave"
-              onClick={leave}
-            />
+            {isHost ? (
+              <div className="meet-popover-anchor">
+                <IconButton
+                  icon="leave"
+                  label="Leave"
+                  tooltip="Leave or end call"
+                  className="meet-leave"
+                  pressed={leaveMenuOpen}
+                  onClick={() => {
+                    setLeaveMenuOpen((open) => !open);
+                    setInfoOpen(false);
+                  }}
+                />
+                {leaveMenuOpen && (
+                  <div
+                    className="meet-popover meet-leave-menu stack"
+                    role="group"
+                    aria-label="Leave options"
+                  >
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        setLeaveMenuOpen(false);
+                        leave();
+                      }}
+                    >
+                      Leave meeting
+                    </button>
+                    <button
+                      type="button"
+                      className="danger"
+                      onClick={() => {
+                        setLeaveMenuOpen(false);
+                        setConfirm({ kind: "end" });
+                      }}
+                    >
+                      End meeting for everyone
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <IconButton
+                icon="leave"
+                label="Leave"
+                tooltip="Leave call"
+                className="meet-leave"
+                onClick={leave}
+              />
+            )}
           </div>
           <div className="meet-bar-right">
             <div className="meet-popover-anchor">
@@ -828,6 +982,23 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
             </div>
           </div>
         </footer>
+        <ConfirmDialog
+          open={Boolean(confirm)}
+          title={
+            confirm?.kind === "end"
+              ? "End the meeting for everyone?"
+              : `Remove ${confirm?.participant?.name}?`
+          }
+          description={
+            confirm?.kind === "end"
+              ? "Everyone will be disconnected and this meeting link will stop working."
+              : "They will be disconnected and won't be able to rejoin with this link."
+          }
+          confirmLabel={confirm?.kind === "end" ? "End meeting" : "Remove"}
+          busy={confirmBusy}
+          onConfirm={confirmHostAction}
+          onCancel={() => setConfirm(null)}
+        />
       </div>
     );
   }
