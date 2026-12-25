@@ -1,0 +1,394 @@
+import { describe, expect, it } from "vitest";
+import {
+  FakeStream,
+  FakeTrack,
+  cameraStream,
+  fakeFactories,
+  flush,
+} from "@/test-utils/fakeRtc";
+import {
+  MAX_CHAT_CHARS,
+  MeetingClient,
+  signalingUrl,
+  toRtcConfig,
+} from "./meetingClient";
+
+const HOST = {
+  peer_id: "p-host",
+  user_id: "u1",
+  name: "Host Ali",
+  is_host: true,
+};
+const ME = { peer_id: "p-me", user_id: "u2", name: "Sara", is_host: false };
+const OTHER = {
+  peer_id: "p-other",
+  user_id: "u3",
+  name: "Bilal",
+  is_host: false,
+};
+
+/** Client + fakes; `welcome` diya ho to joined state tak le jata hai. */
+async function setup({ localStream = cameraStream(), peers } = {}) {
+  const factories = fakeFactories();
+  const updates = [];
+  const client = new MeetingClient({
+    link: "abc_DEF-123",
+    token: "jwt-abc",
+    apiUrl: "https://api.example.com",
+    rtcConfig: { iceServers: [{ urls: ["stun:stun.example.com"] }] },
+    localStream,
+    onUpdate: (s) => updates.push(s),
+    ...factories,
+  });
+  client.connect();
+  const socket = factories.created.sockets[0];
+  socket.open();
+  if (peers) {
+    socket.receive({ type: "welcome", peer_id: ME.peer_id, you: ME, peers });
+    await flush();
+  }
+  return { client, socket, factories, updates, pcs: factories.created.pcs };
+}
+
+describe("meetingClient helpers (TBD-04)", () => {
+  it("builds a wss URL from an https API and keeps TURN fields only when set", () => {
+    expect(signalingUrl("a b", "https://api.example.com")).toBe(
+      "wss://api.example.com/ws/meetings/a%20b",
+    );
+    expect(signalingUrl("x", "http://localhost:8000")).toBe(
+      "ws://localhost:8000/ws/meetings/x",
+    );
+    expect(
+      toRtcConfig({
+        ice_servers: [
+          { urls: ["stun:s"], username: null, credential: null },
+          { urls: ["turn:t"], username: "u", credential: "c" },
+        ],
+      }),
+    ).toEqual({
+      iceServers: [
+        { urls: ["stun:s"] },
+        { urls: ["turn:t"], username: "u", credential: "c" },
+      ],
+    });
+  });
+});
+
+describe("MeetingClient signaling and mesh (FR-014, FR-016)", () => {
+  it("sends the JWT as the first message, not in the URL", async () => {
+    const { socket } = await setup();
+    expect(socket.url).toBe("wss://api.example.com/ws/meetings/abc_DEF-123");
+    expect(socket.url).not.toContain("jwt");
+    expect(socket.sent[0]).toEqual({ type: "auth", token: "jwt-abc" });
+  });
+
+  it("offers to every existing peer on welcome with audio, video and a chat channel", async () => {
+    const { client, socket, pcs } = await setup({ peers: [HOST, OTHER] });
+    expect(client.state.status).toBe("joined");
+    expect(client.state.participants.map((p) => p.name)).toEqual([
+      "Sara",
+      "Host Ali",
+      "Bilal",
+    ]);
+    expect(pcs).toHaveLength(2);
+    expect(pcs[0].config.iceServers[0].urls).toEqual(["stun:stun.example.com"]);
+    expect(pcs[0].transceivers.map((t) => t.sender.track?.label)).toEqual([
+      "mic",
+      "camera",
+    ]);
+    expect(pcs[0].channels[0].label).toBe("chat");
+    const offers = socket.sent.filter((m) => m.type === "signal");
+    expect(offers.map((m) => m.to)).toEqual(["p-host", "p-other"]);
+    expect(offers[0].data.sdp).toEqual({
+      type: "offer",
+      sdp: "v=0 fake-offer",
+    });
+  });
+
+  it("applies the answer and ICE candidates queued before it", async () => {
+    const { socket, pcs } = await setup({ peers: [HOST] });
+    const candidate = {
+      candidate: "candidate:1 1 udp 1 10.0.0.1 5000 typ host",
+    };
+    socket.receive({ type: "signal", from: "p-host", data: { candidate } });
+    await flush();
+    expect(pcs[0].addedCandidates).toEqual([]);
+    socket.receive({
+      type: "signal",
+      from: "p-host",
+      data: { sdp: { type: "answer", sdp: "v=0 answer" } },
+    });
+    await flush();
+    expect(pcs[0].remoteDescription.type).toBe("answer");
+    expect(pcs[0].addedCandidates).toEqual([candidate]);
+  });
+
+  it("answers an offer from a peer who joined later and sends its own ICE candidates", async () => {
+    const { socket, pcs } = await setup({ peers: [] });
+    socket.receive({ type: "peer_joined", peer: OTHER });
+    socket.receive({
+      type: "signal",
+      from: "p-other",
+      data: { sdp: { type: "offer", sdp: "v=0 offer" } },
+    });
+    await flush();
+    const pc = pcs[0];
+    expect(pc.transceivers.map((t) => t.sender.track?.label)).toEqual([
+      "mic",
+      "camera",
+    ]);
+    const answer = socket.sent.find((m) => m.data?.sdp?.type === "answer");
+    expect(answer.to).toBe("p-other");
+    pc.onicecandidate({ candidate: { toJSON: () => ({ candidate: "c1" }) } });
+    expect(socket.sent.at(-1)).toEqual({
+      type: "signal",
+      to: "p-other",
+      data: { candidate: { candidate: "c1" } },
+    });
+  });
+
+  it("shows remote media as a stream per participant", async () => {
+    const { client, pcs } = await setup({ peers: [HOST] });
+    const track = new FakeTrack("video", "host-cam");
+    pcs[0].receiveTrack(track);
+    expect(client.state.remoteStreams["p-host"].getTracks()).toEqual([track]);
+  });
+
+  it("closes the peer connection and drops the tile when a participant leaves", async () => {
+    const { client, socket, pcs } = await setup({ peers: [HOST, OTHER] });
+    pcs[1].receiveTrack(new FakeTrack("video"));
+    socket.receive({ type: "peer_left", peer_id: "p-other" });
+    expect(pcs[1].closed).toBe(true);
+    expect(pcs[1].channels[0].closed).toBe(true);
+    expect(pcs[0].closed).toBe(false);
+    expect(client.state.participants.map((p) => p.name)).toEqual([
+      "Sara",
+      "Host Ali",
+    ]);
+    expect(client.state.remoteStreams["p-other"]).toBeUndefined();
+  });
+
+  it("shows a peer connection failure for that participant (FR-016)", async () => {
+    const { client, pcs } = await setup({ peers: [HOST] });
+    pcs[0].setState("failed");
+    expect(client.state.peerErrors["p-host"]).toMatch(
+      /Could not connect audio\/video with Host Ali/,
+    );
+    pcs[0].setState("connected");
+    expect(client.state.peerErrors["p-host"]).toBeUndefined();
+  });
+
+  it.each([
+    ["meeting_ended", 4410, "This meeting has ended."],
+    ["meeting_full", 4429, "This meeting is full. Please try again later."],
+    ["meeting_removed", 4403, "You were removed from this meeting."],
+  ])(
+    "shows the server reason when it closes the socket (%s)",
+    async (code, closeCode, message) => {
+      const { client, socket } = await setup();
+      socket.receive({ type: "error", code, message });
+      socket.serverClose(closeCode);
+      expect(client.state.status).toBe("closed");
+      expect(client.state.error).toEqual({ code, message });
+    },
+  );
+
+  it("explains a dropped signaling connection and releases the camera", async () => {
+    const stream = cameraStream();
+    const { client, socket, pcs } = await setup({
+      localStream: stream,
+      peers: [HOST],
+    });
+    socket.serverClose(1006);
+    expect(client.state.error.code).toBe("connection_lost");
+    expect(client.state.error.message).toMatch(
+      /Connection to the meeting was lost/,
+    );
+    expect(pcs[0].closed).toBe(true);
+    expect(stream.getTracks().every((t) => t.stopped)).toBe(true);
+  });
+
+  it("ignores harmless relay errors (a peer left mid-signal)", async () => {
+    const { client, socket } = await setup({ peers: [] });
+    socket.receive({
+      type: "error",
+      code: "peer_not_found",
+      message: "That participant left.",
+    });
+    expect(client.state.error).toBeNull();
+    expect(client.state.status).toBe("joined");
+  });
+
+  it("leave() closes every peer connection, stops local tracks and closes the socket", async () => {
+    const stream = cameraStream();
+    const { client, socket, pcs } = await setup({
+      localStream: stream,
+      peers: [HOST, OTHER],
+    });
+    client.leave();
+    expect(pcs.every((pc) => pc.closed)).toBe(true);
+    expect(stream.getTracks().every((t) => t.stopped)).toBe(true);
+    expect(socket.closedWith).toBe(1000);
+    expect(client.state.status).toBe("closed");
+    expect(client.state.error).toBeNull();
+  });
+});
+
+describe("MeetingClient media controls (FR-015, UC-10 3a)", () => {
+  it("mutes the mic and turns the camera off with the real track state", async () => {
+    const stream = cameraStream();
+    const { client } = await setup({ localStream: stream });
+    expect(client.state.micOn).toBe(true);
+    client.setMicEnabled(false);
+    expect(stream.getAudioTracks()[0].enabled).toBe(false);
+    expect(client.state.micOn).toBe(false);
+    client.setCameraEnabled(false);
+    expect(stream.getVideoTracks()[0].enabled).toBe(false);
+    expect(client.state.cameraOn).toBe(false);
+  });
+
+  it("joins listen-only without media and still negotiates audio/video slots", async () => {
+    const { client, pcs } = await setup({ localStream: null, peers: [HOST] });
+    expect(client.state.micOn).toBe(false);
+    expect(client.state.cameraOn).toBe(false);
+    expect(pcs[0].transceivers.map((t) => t.receiver.track.kind)).toEqual([
+      "audio",
+      "video",
+    ]);
+    expect(pcs[0].transceivers.every((t) => t.sender.track === null)).toBe(
+      true,
+    );
+  });
+
+  it("shares the screen to every peer and the browser's Stop sharing releases it", async () => {
+    const stream = cameraStream();
+    const { client, pcs } = await setup({
+      localStream: stream,
+      peers: [HOST, OTHER],
+    });
+    const screenTrack = new FakeTrack("video", "screen");
+    const display = new FakeStream([screenTrack]);
+    client.startScreenShare(display);
+    expect(client.state.sharing).toBe(true);
+    for (const pc of pcs)
+      expect(pc.transceivers[1].sender.track).toBe(screenTrack);
+
+    screenTrack.endFromBrowser();
+    expect(client.state.sharing).toBe(false);
+    expect(screenTrack.stopped).toBe(true);
+    expect(client.screenStream).toBeNull();
+    for (const pc of pcs)
+      expect(pc.transceivers[1].sender.track.label).toBe("camera");
+  });
+
+  it("the Stop sharing button stops screen tracks and new peers get the camera again", async () => {
+    const { client, socket, pcs } = await setup({ peers: [] });
+    const screenTrack = new FakeTrack("video", "screen");
+    client.startScreenShare(new FakeStream([screenTrack]));
+    client.stopScreenShare();
+    expect(screenTrack.stopped).toBe(true);
+    socket.receive({ type: "peer_joined", peer: OTHER });
+    socket.receive({
+      type: "signal",
+      from: "p-other",
+      data: { sdp: { type: "offer", sdp: "o" } },
+    });
+    await flush();
+    expect(pcs[0].transceivers[1].sender.track.label).toBe("camera");
+  });
+});
+
+describe("MeetingClient chat over data channels (FR-016)", () => {
+  it("sends chat to open channels and shows incoming messages with the sender name", async () => {
+    const { client, pcs } = await setup({ peers: [HOST, OTHER] });
+    pcs[1].channels[0].readyState = "connecting";
+    expect(client.sendChat("  Assalam o alaikum  ")).toBe(1);
+    expect(JSON.parse(pcs[0].channels[0].sent[0])).toEqual({
+      type: "chat",
+      text: "Assalam o alaikum",
+    });
+    pcs[0].channels[0].onmessage({
+      data: JSON.stringify({ type: "chat", text: "Walaikum assalam" }),
+    });
+    pcs[0].channels[0].onmessage({ data: "not json" });
+    pcs[0].channels[0].onmessage({ data: JSON.stringify({ type: "other" }) });
+    expect(client.state.messages.map((m) => [m.name, m.text, m.mine])).toEqual([
+      ["You", "Assalam o alaikum", true],
+      ["Host Ali", "Walaikum assalam", false],
+    ]);
+  });
+
+  it("ignores empty chat and trims very long messages", async () => {
+    const { client, pcs } = await setup({ peers: [HOST] });
+    expect(client.sendChat("   ")).toBe(0);
+    expect(client.state.messages).toEqual([]);
+    client.sendChat("x".repeat(MAX_CHAT_CHARS + 50));
+    expect(JSON.parse(pcs[0].channels[0].sent[0]).text).toHaveLength(
+      MAX_CHAT_CHARS,
+    );
+  });
+});
+
+describe("MeetingClient host removal teardown (FR-017, BR-06)", () => {
+  it("every remaining participant closes its peer connection to the removed user and drops the tile", async () => {
+    const { client, socket, pcs } = await setup({ peers: [HOST, OTHER] });
+    pcs[1].receiveTrack(new FakeTrack("video", "bilal-cam"));
+    expect(client.state.remoteStreams["p-other"]).toBeDefined();
+
+    socket.receive({ type: "peer_removed", peer_id: "p-other" });
+
+    expect(pcs[1].closed).toBe(true);
+    expect(pcs[1].channels[0].closed).toBe(true);
+    expect(pcs[0].closed).toBe(false);
+    expect(client.state.remoteStreams["p-other"]).toBeUndefined();
+    expect(client.state.participants.map((p) => p.peer_id)).toEqual([
+      "p-me",
+      "p-host",
+    ]);
+    expect(client.state.status).toBe("joined");
+    // chat ab sirf baqi logon tak jata hai
+    expect(client.sendChat("still here")).toBe(1);
+  });
+
+  it("the removed client closes all peer connections, stops local tracks and shows why", async () => {
+    const stream = cameraStream();
+    const { client, socket, pcs } = await setup({
+      localStream: stream,
+      peers: [HOST, OTHER],
+    });
+    const screenTrack = new FakeTrack("video", "screen");
+    client.startScreenShare(new FakeStream([screenTrack]));
+
+    socket.receive({ type: "peer_removed", peer_id: "p-me" });
+
+    expect(pcs.every((pc) => pc.closed)).toBe(true);
+    expect(stream.getTracks().every((t) => t.stopped)).toBe(true);
+    expect(screenTrack.stopped).toBe(true);
+    expect(socket.closedWith).toBe(1000);
+    expect(client.state.status).toBe("closed");
+    expect(client.state.participants).toEqual([ME]);
+    expect(client.state.error).toEqual({
+      code: "meeting_removed",
+      message: "You were removed from this meeting.",
+    });
+  });
+
+  it("a removal closed only by the server (4403) also tears everything down", async () => {
+    const stream = cameraStream();
+    const { client, socket, pcs } = await setup({
+      localStream: stream,
+      peers: [HOST],
+    });
+    socket.receive({
+      type: "error",
+      code: "meeting_removed",
+      message: "The host removed you from this meeting.",
+    });
+    socket.serverClose(4403);
+    expect(pcs[0].closed).toBe(true);
+    expect(stream.getTracks().every((t) => t.stopped)).toBe(true);
+    expect(client.state.error.message).toBe(
+      "The host removed you from this meeting.",
+    );
+  });
+});
