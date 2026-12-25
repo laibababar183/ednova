@@ -82,7 +82,7 @@ describe("MeetingClient signaling and mesh (FR-014, FR-016)", () => {
     expect(socket.sent[0]).toEqual({ type: "auth", token: "jwt-abc" });
   });
 
-  it("offers to every existing peer on welcome with audio, video and a chat channel", async () => {
+  it("offers to every existing peer on welcome with audio, camera, screen slots and a chat channel", async () => {
     const { client, socket, pcs } = await setup({ peers: [HOST, OTHER] });
     expect(client.state.status).toBe("joined");
     expect(client.state.participants.map((p) => p.name)).toEqual([
@@ -95,9 +95,10 @@ describe("MeetingClient signaling and mesh (FR-014, FR-016)", () => {
     expect(pcs[0].transceivers.map((t) => t.sender.track?.label)).toEqual([
       "mic",
       "camera",
+      undefined,
     ]);
     expect(pcs[0].channels[0].label).toBe("chat");
-    const offers = socket.sent.filter((m) => m.type === "signal");
+    const offers = socket.sent.filter((m) => m.data?.sdp);
     expect(offers.map((m) => m.to)).toEqual(["p-host", "p-other"]);
     expect(offers[0].data.sdp).toEqual({
       type: "offer",
@@ -136,6 +137,7 @@ describe("MeetingClient signaling and mesh (FR-014, FR-016)", () => {
     expect(pc.transceivers.map((t) => t.sender.track?.label)).toEqual([
       "mic",
       "camera",
+      undefined,
     ]);
     const answer = socket.sent.find((m) => m.data?.sdp?.type === "answer");
     expect(answer.to).toBe("p-other");
@@ -254,6 +256,7 @@ describe("MeetingClient media controls (FR-015, UC-10 3a)", () => {
     expect(pcs[0].transceivers.map((t) => t.receiver.track.kind)).toEqual([
       "audio",
       "video",
+      "video",
     ]);
     expect(pcs[0].transceivers.every((t) => t.sender.track === null)).toBe(
       true,
@@ -270,18 +273,25 @@ describe("MeetingClient media controls (FR-015, UC-10 3a)", () => {
     const display = new FakeStream([screenTrack]);
     client.startScreenShare(display);
     expect(client.state.sharing).toBe(true);
-    for (const pc of pcs)
-      expect(pc.transceivers[1].sender.track).toBe(screenTrack);
+    expect(client.state.screenStream).toBe(display);
+    for (const pc of pcs) {
+      // screen apne slot par, camera chalta rehta hai
+      expect(pc.transceivers[2].sender.track).toBe(screenTrack);
+      expect(pc.transceivers[1].sender.track.label).toBe("camera");
+    }
 
     screenTrack.endFromBrowser();
     expect(client.state.sharing).toBe(false);
     expect(screenTrack.stopped).toBe(true);
     expect(client.screenStream).toBeNull();
-    for (const pc of pcs)
+    expect(client.state.screenStream).toBeNull();
+    for (const pc of pcs) {
+      expect(pc.transceivers[2].sender.track).toBeNull();
       expect(pc.transceivers[1].sender.track.label).toBe("camera");
+    }
   });
 
-  it("the Stop sharing button stops screen tracks and new peers get the camera again", async () => {
+  it("the Stop sharing button stops screen tracks and new peers get no screen track", async () => {
     const { client, socket, pcs } = await setup({ peers: [] });
     const screenTrack = new FakeTrack("video", "screen");
     client.startScreenShare(new FakeStream([screenTrack]));
@@ -295,6 +305,7 @@ describe("MeetingClient media controls (FR-015, UC-10 3a)", () => {
     });
     await flush();
     expect(pcs[0].transceivers[1].sender.track.label).toBe("camera");
+    expect(pcs[0].transceivers[2].sender.track).toBeNull();
   });
 });
 
@@ -390,5 +401,171 @@ describe("MeetingClient host removal teardown (FR-017, BR-06)", () => {
     expect(client.state.error.message).toBe(
       "The host removed you from this meeting.",
     );
+  });
+});
+
+/** Socket par gaye media-state messages (signal relay). */
+const mediaSent = (socket) => socket.sent.filter((m) => m.data?.media);
+
+describe("MeetingClient screen-share and media state over signaling (FR-015, FR-016)", () => {
+  it("announces start and stop of a screen share with the screen transceiver mid to every peer", async () => {
+    const { client, socket } = await setup({ peers: [HOST, OTHER] });
+    socket.sent.length = 0;
+    const screenTrack = new FakeTrack("video", "screen");
+    client.startScreenShare(new FakeStream([screenTrack]));
+    expect(mediaSent(socket)).toEqual([
+      {
+        type: "signal",
+        to: "p-host",
+        data: {
+          media: { mic: true, camera: true, screen: { on: true, mid: "2" } },
+        },
+      },
+      {
+        type: "signal",
+        to: "p-other",
+        data: {
+          media: { mic: true, camera: true, screen: { on: true, mid: "2" } },
+        },
+      },
+    ]);
+    socket.sent.length = 0;
+    client.stopScreenShare();
+    expect(
+      mediaSent(socket).map((m) => [m.to, m.data.media.screen.on]),
+    ).toEqual([
+      ["p-host", false],
+      ["p-other", false],
+    ]);
+  });
+
+  it("sends mic and camera changes so others can show the mute icon and avatar", async () => {
+    const { client, socket } = await setup({ peers: [HOST] });
+    socket.sent.length = 0;
+    client.setMicEnabled(false);
+    client.setCameraEnabled(false);
+    expect(
+      mediaSent(socket).map((m) => [m.data.media.mic, m.data.media.camera]),
+    ).toEqual([
+      [false, true],
+      [false, false],
+    ]);
+  });
+
+  it("a participant who joins while I present learns it right after the answer", async () => {
+    const { client, socket } = await setup({ peers: [] });
+    client.startScreenShare(new FakeStream([new FakeTrack("video", "screen")]));
+    socket.receive({ type: "peer_joined", peer: OTHER });
+    socket.receive({
+      type: "signal",
+      from: "p-other",
+      data: { sdp: { type: "offer", sdp: "o" } },
+    });
+    await flush();
+    const answerAt = socket.sent.findIndex(
+      (m) => m.data?.sdp?.type === "answer",
+    );
+    const media = socket.sent[answerAt + 1];
+    expect(media).toEqual({
+      type: "signal",
+      to: "p-other",
+      data: {
+        media: { mic: true, camera: true, screen: { on: true, mid: "2" } },
+      },
+    });
+  });
+
+  it("the offerer also sends its media state after the offer", async () => {
+    const { socket } = await setup({ peers: [HOST] });
+    const offerAt = socket.sent.findIndex((m) => m.data?.sdp?.type === "offer");
+    expect(socket.sent[offerAt + 1].data.media.screen).toEqual({
+      on: false,
+      mid: "2",
+    });
+  });
+
+  it("keeps a presenter's screen separate from their camera and tracks their media state", async () => {
+    const { client, socket, pcs } = await setup({ peers: [HOST] });
+    const pc = pcs[0];
+    const camTrack = new FakeTrack("video", "host-cam");
+    const screenTrack = new FakeTrack("video", "host-screen");
+    pc.receiveTrack(camTrack, pc.transceivers[1]);
+    pc.receiveTrack(screenTrack, pc.transceivers[2]);
+    expect(client.state.remoteStreams["p-host"].getTracks()).toEqual([
+      camTrack,
+    ]);
+    expect(client.state.remoteScreens["p-host"].getTracks()).toEqual([
+      screenTrack,
+    ]);
+
+    socket.receive({
+      type: "signal",
+      from: "p-host",
+      data: {
+        media: { mic: false, camera: false, screen: { on: true, mid: "2" } },
+      },
+    });
+    await flush();
+    expect(client.state.peerMedia["p-host"]).toEqual({
+      mic: false,
+      camera: false,
+      screen: true,
+      screenMid: "2",
+    });
+    socket.receive({
+      type: "signal",
+      from: "p-host",
+      data: {
+        media: { mic: true, camera: true, screen: { on: false, mid: "2" } },
+      },
+    });
+    await flush();
+    expect(client.state.peerMedia["p-host"].screen).toBe(false);
+    // media message se koi naya peer connection nahi banta
+    expect(pcs).toHaveLength(1);
+  });
+
+  it("ignores media state from someone who is not in the meeting and clears it when they leave", async () => {
+    const { client, socket } = await setup({ peers: [HOST] });
+    socket.receive({
+      type: "signal",
+      from: "p-ghost",
+      data: { media: { screen: { on: true } } },
+    });
+    await flush();
+    expect(client.state.peerMedia["p-ghost"]).toBeUndefined();
+    socket.receive({
+      type: "signal",
+      from: "p-host",
+      data: { media: { screen: { on: true, mid: "2" } } },
+    });
+    await flush();
+    socket.receive({ type: "peer_left", peer_id: "p-host" });
+    expect(client.state.peerMedia["p-host"]).toBeUndefined();
+    expect(client.state.remoteScreens["p-host"]).toBeUndefined();
+  });
+});
+
+describe("MeetingClient speaking detection", () => {
+  it("marks a remote participant as speaking from the audio level, not when they are muted", async () => {
+    const { client, socket, pcs } = await setup({
+      localStream: null,
+      peers: [HOST],
+    });
+    pcs[0].transceivers[0].receiver.audioLevel = 0.3;
+    client.pollSpeaking();
+    expect(client.state.speaking).toEqual({ "p-host": true });
+    pcs[0].transceivers[0].receiver.audioLevel = 0.001;
+    client.pollSpeaking();
+    expect(client.state.speaking).toEqual({});
+    pcs[0].transceivers[0].receiver.audioLevel = 0.3;
+    socket.receive({
+      type: "signal",
+      from: "p-host",
+      data: { media: { mic: false } },
+    });
+    await flush();
+    client.pollSpeaking();
+    expect(client.state.speaking).toEqual({});
   });
 });

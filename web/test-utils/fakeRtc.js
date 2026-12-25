@@ -83,11 +83,19 @@ export class FakeChannel {
 
 /** Fake transceiver: sender ka track aur receiver ka kind. */
 class FakeTransceiver {
-  constructor(trackOrKind, direction = "sendrecv") {
+  constructor(trackOrKind, direction = "sendrecv", mid = null) {
+    this.mid = mid;
     const kind =
       typeof trackOrKind === "string" ? trackOrKind : trackOrKind.kind;
     this.direction = direction;
-    this.receiver = { track: new FakeTrack(kind, `remote-${kind}`) };
+    this.receiver = {
+      track: new FakeTrack(kind, `remote-${kind}`),
+      audioLevel: 0,
+      // Speaking detection: browser ki tarah SSRC audioLevel (0..1)
+      getSynchronizationSources() {
+        return [{ audioLevel: this.audioLevel }];
+      },
+    };
     this.sender = {
       track: typeof trackOrKind === "string" ? null : trackOrKind,
       replaced: [],
@@ -119,7 +127,11 @@ export class FakePeerConnection {
 
   /** Transceiver jodta hai (track ya kind). */
   addTransceiver(trackOrKind, init = {}) {
-    const t = new FakeTransceiver(trackOrKind, init.direction);
+    const t = new FakeTransceiver(
+      trackOrKind,
+      init.direction,
+      String(this.transceivers.length),
+    );
     this.transceivers.push(t);
     return t;
   }
@@ -155,8 +167,10 @@ export class FakePeerConnection {
   async setRemoteDescription(description) {
     this.remoteDescription = description;
     if (description.type === "offer" && this.transceivers.length === 0) {
-      this.transceivers.push(new FakeTransceiver("audio", "recvonly"));
-      this.transceivers.push(new FakeTransceiver("video", "recvonly"));
+      // Offer ki m-lines: audio, camera video, screen video (mids 0, 1, 2)
+      this.transceivers.push(new FakeTransceiver("audio", "recvonly", "0"));
+      this.transceivers.push(new FakeTransceiver("video", "recvonly", "1"));
+      this.transceivers.push(new FakeTransceiver("video", "recvonly", "2"));
     }
   }
 
@@ -177,9 +191,9 @@ export class FakePeerConnection {
     this.onconnectionstatechange?.();
   }
 
-  /** Test helper: remote track aana. */
-  receiveTrack(track) {
-    this.ontrack?.({ track, streams: [] });
+  /** Test helper: remote track aana (transceiver diya ho to us m-line par, browser jaisa). */
+  receiveTrack(track, transceiver) {
+    this.ontrack?.({ track, streams: [], transceiver });
   }
 }
 

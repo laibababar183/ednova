@@ -4,6 +4,10 @@
 import { API_URL } from "./config";
 
 export const MAX_CHAT_CHARS = 1000;
+// Bolne wale ki highlight: remote SSRC audioLevel (0..1) aur local analyser RMS ki hadd
+export const SPEAKING_LEVEL = 0.04;
+export const SCREEN_UNSUPPORTED =
+  "Screen sharing is not supported on this device.";
 const CONNECTION_LOST =
   "Connection to the meeting was lost. Check your internet and rejoin.";
 
@@ -38,14 +42,20 @@ function browserFactories() {
   return {
     createSocket: (url) => new WebSocket(url),
     createPeerConnection: (config) => new RTCPeerConnection(config),
-    createMediaStream: () => new MediaStream(),
+    createMediaStream: (tracks = []) => new MediaStream(tracks),
+    createAudioContext:
+      typeof AudioContext !== "undefined" ? () => new AudioContext() : null,
   };
 }
 
 /**
  * Ek meeting session. `onUpdate(snapshot)` har tabdeeli par call hota hai:
- * { status: connecting|joined|closed, selfId, participants, remoteStreams, messages, error, peerErrors,
- *   micOn, cameraOn, sharing }
+ * { status: connecting|joined|closed, selfId, participants, remoteStreams, remoteScreens, peerMedia,
+ *   speaking, messages, error, peerErrors, micOn, cameraOn, sharing, screenStream }
+ * Har connection mein teen transceivers (m-line order): audio, camera video, screen video. Screen ka apna
+ * transceiver hai takay present karte waqt camera bhi chalta rahe aur dobara negotiation na ho.
+ * Mic/camera aur screen share ki halat maujooda `signal` relay se jati hai: data.media =
+ * { mic, camera, screen: { on, mid } } (server sender ka peer_id khud lagata hai; backend nahi badla).
  */
 export class MeetingClient {
   constructor({
@@ -64,7 +74,7 @@ export class MeetingClient {
     this.onUpdate = onUpdate;
     this.apiUrl = apiUrl;
     this.f = { ...browserFactories(), ...factories };
-    this.peers = new Map(); // peer_id -> { info, pc, channel, pendingCandidates, stream }
+    this.peers = new Map(); // peer_id -> { info, pc, channel, pendingCandidates, stream, screen }
     this.screenStream = null;
     this.leaving = false;
     this.state = {
@@ -73,12 +83,16 @@ export class MeetingClient {
       self: null,
       participants: [],
       remoteStreams: {},
+      remoteScreens: {},
+      peerMedia: {},
+      speaking: {},
       messages: [],
       error: null,
       peerErrors: {},
       micOn: this.trackEnabled("audio"),
       cameraOn: this.trackEnabled("video"),
       sharing: false,
+      screenStream: null,
     };
   }
 
@@ -96,12 +110,52 @@ export class MeetingClient {
       : this.localStream.getVideoTracks();
   }
 
-  /** Is waqt bhejne wala track: video ke liye screen share chal raha ho to screen track. */
-  outgoingTrack(kind) {
-    if (kind === "video" && this.screenStream) {
-      return this.screenStream.getVideoTracks()[0] || null;
-    }
-    return this.localTracks(kind)[0] || null;
+  /** Transceiver ka kaam m-line order se: "audio", pehla video "camera", doosra video "screen". */
+  slotOf(pc, transceiver) {
+    const kind = transceiver?.receiver?.track?.kind;
+    if (kind === "audio") return "audio";
+    const videos = pc
+      .getTransceivers()
+      .filter((t) => t.receiver?.track?.kind === "video");
+    return videos.indexOf(transceiver) >= 1 ? "screen" : "camera";
+  }
+
+  /** Us slot par bhejne wala local track (na ho to null). */
+  slotTrack(slot) {
+    if (slot === "screen")
+      return this.screenStream?.getVideoTracks()[0] || null;
+    return this.localTracks(slot === "audio" ? "audio" : "video")[0] || null;
+  }
+
+  /** Is connection mein screen wale transceiver ka mid (signaling message mein jata hai). */
+  screenMid(pc) {
+    const t = pc.getTransceivers().find((x) => this.slotOf(pc, x) === "screen");
+    return t?.mid ?? null;
+  }
+
+  /** Apni mic/camera/screen halat (FR-015) ek peer ke liye. */
+  mediaState(pc) {
+    return {
+      mic: this.state.micOn,
+      camera: this.state.cameraOn,
+      screen: { on: Boolean(this.screenStream), mid: this.screenMid(pc) },
+    };
+  }
+
+  /** Ek peer ko apni media halat bhejta hai (signal relay ke zariye). */
+  sendMediaState(peerId) {
+    const peer = this.peers.get(peerId);
+    if (!peer) return;
+    this.send({
+      type: "signal",
+      to: peerId,
+      data: { media: this.mediaState(peer.pc) },
+    });
+  }
+
+  /** Sab peers ko apni media halat. */
+  broadcastMediaState() {
+    for (const peerId of this.peers.keys()) this.sendMediaState(peerId);
   }
 
   /** State badal kar UI ko naya snapshot deta hai. */
@@ -219,6 +273,7 @@ export class MeetingClient {
       channel: null,
       pendingCandidates: [],
       stream: null,
+      screen: null,
     };
     this.peers.set(info.peer_id, peer);
 
@@ -237,10 +292,14 @@ export class MeetingClient {
       this.attachChannel(info.peer_id, event.channel);
 
     if (initiator) {
-      // Har kind ka transceiver: camera/mic na ho (listen-only, UC-10 3a) tab bhi baad mein screen share
-      // replaceTrack se chal jaye, dobara negotiation ke baghair
-      for (const kind of ["audio", "video"]) {
-        pc.addTransceiver(this.outgoingTrack(kind) || kind, {
+      // Teen transceivers (audio, camera, screen): camera/mic na ho (listen-only, UC-10 3a) tab bhi slot
+      // bante hain, aur screen share replaceTrack se chalta hai, dobara negotiation ke baghair
+      for (const [slot, kind] of [
+        ["audio", "audio"],
+        ["camera", "video"],
+        ["screen", "video"],
+      ]) {
+        pc.addTransceiver(this.slotTrack(slot) || kind, {
           direction: "sendrecv",
         });
       }
@@ -260,6 +319,7 @@ export class MeetingClient {
         to: info.peer_id,
         data: { sdp: descriptionJson(peer.pc.localDescription || offer) },
       });
+      this.sendMediaState(info.peer_id);
     } catch {
       this.markPeerError(info.peer_id);
     }
@@ -268,6 +328,10 @@ export class MeetingClient {
   /** Offer/answer/ICE candidate jo doosre peer ne bheja. */
   async handleSignal(fromId, data) {
     if (!data || typeof data !== "object") return;
+    if (data.media && typeof data.media === "object") {
+      this.applyPeerMedia(fromId, data.media);
+      return;
+    }
     let peer = this.peers.get(fromId);
     if (!peer) {
       const info = this.state.participants.find((p) => p.peer_id === fromId);
@@ -286,6 +350,8 @@ export class MeetingClient {
           to: fromId,
           data: { sdp: descriptionJson(pc.localDescription || answer) },
         });
+        // Baad mein aane wale ko bhi foran pata chale ke koi present kar raha hai
+        this.sendMediaState(fromId);
         await this.flushCandidates(peer);
       } else if (data.sdp?.type === "answer") {
         await pc.setRemoteDescription(data.sdp);
@@ -302,14 +368,31 @@ export class MeetingClient {
     }
   }
 
-  /** Answer dene wala offer ke transceivers par apne tracks lagata hai. */
+  /** Answer dene wala offer ke transceivers (audio, camera, screen) par apne tracks lagata hai. */
   attachLocalTracks(pc) {
     for (const transceiver of pc.getTransceivers()) {
-      const kind = transceiver.receiver?.track?.kind;
-      const track = kind ? this.outgoingTrack(kind) : null;
+      const track = this.slotTrack(this.slotOf(pc, transceiver));
       if (track) transceiver.sender.replaceTrack(track);
       transceiver.direction = "sendrecv";
     }
+  }
+
+  /** Doosre participant ki mic/camera/screen halat (signal relay se aayi). */
+  applyPeerMedia(peerId, media) {
+    if (!this.state.participants.some((p) => p.peer_id === peerId)) return;
+    const screen =
+      media.screen && typeof media.screen === "object" ? media.screen : {};
+    this.update({
+      peerMedia: {
+        ...this.state.peerMedia,
+        [peerId]: {
+          mic: media.mic !== false,
+          camera: media.camera !== false,
+          screen: screen.on === true,
+          screenMid: typeof screen.mid === "string" ? screen.mid : null,
+        },
+      },
+    });
   }
 
   /** Remote description aane se pehle aaye ICE candidates ab lagata hai. */
@@ -320,17 +403,35 @@ export class MeetingClient {
     }
   }
 
-  /** Remote track ko peer ki stream mein jodta hai (tile dikhane ke liye). */
+  /**
+   * Remote track: screen wale transceiver ka track alag "screen" stream mein (stage ke liye), baqi
+   * (audio + camera) participant ki tile wali stream mein.
+   */
   handleTrack(peerId, event) {
     const peer = this.peers.get(peerId);
     if (!peer) return;
-    if (!peer.stream) peer.stream = this.f.createMediaStream();
-    if (!peer.stream.getTracks().includes(event.track)) {
-      peer.stream.addTrack(event.track);
+    const transceiver =
+      event.transceiver ||
+      peer.pc.getTransceivers().find((t) => t.receiver?.track === event.track);
+    const announcedMid = this.state.peerMedia[peerId]?.screenMid;
+    const isScreen =
+      event.track.kind === "video" &&
+      transceiver &&
+      ((announcedMid && transceiver.mid === announcedMid) ||
+        this.slotOf(peer.pc, transceiver) === "screen");
+    const key = isScreen ? "screen" : "stream";
+    if (!peer[key]) peer[key] = this.f.createMediaStream();
+    if (!peer[key].getTracks().includes(event.track))
+      peer[key].addTrack(event.track);
+    if (isScreen) {
+      this.update({
+        remoteScreens: { ...this.state.remoteScreens, [peerId]: peer.screen },
+      });
+    } else {
+      this.update({
+        remoteStreams: { ...this.state.remoteStreams, [peerId]: peer.stream },
+      });
     }
-    this.update({
-      remoteStreams: { ...this.state.remoteStreams, [peerId]: peer.stream },
-    });
   }
 
   /** Peer connection fail ho to us participant par error (FR-016: peer connection failed). */
@@ -422,6 +523,7 @@ export class MeetingClient {
       t.enabled = on;
     });
     this.update({ micOn: this.trackEnabled("audio") });
+    this.broadcastMediaState();
   }
 
   /** Camera on/off (FR-015). */
@@ -430,15 +532,16 @@ export class MeetingClient {
       t.enabled = on;
     });
     this.update({ cameraOn: this.trackEnabled("video") });
+    this.broadcastMediaState();
   }
 
-  /** Har peer ke video sender par track badalta hai (screen share shuru/khatam). */
-  replaceVideoTrack(track) {
+  /** Har peer ke screen transceiver par track lagata/hatata hai (camera wala nahi chhoota). */
+  replaceScreenTrack(track) {
     for (const { pc } of this.peers.values()) {
       for (const transceiver of pc.getTransceivers()) {
-        const kind =
-          transceiver.receiver?.track?.kind || transceiver.sender?.track?.kind;
-        if (kind === "video") transceiver.sender.replaceTrack(track);
+        if (this.slotOf(pc, transceiver) === "screen") {
+          transceiver.sender.replaceTrack(track);
+        }
       }
     }
   }
@@ -450,11 +553,12 @@ export class MeetingClient {
     if (this.screenStream) this.stopScreenShare();
     this.screenStream = displayStream;
     track.onended = () => this.stopScreenShare();
-    this.replaceVideoTrack(track);
-    this.update({ sharing: true });
+    this.replaceScreenTrack(track);
+    this.update({ sharing: true, screenStream: displayStream });
+    this.broadcastMediaState();
   }
 
-  /** Screen share band: screen ke tracks stop aur stream chhod di jati hai, camera wapas (FR-015). */
+  /** Screen share band: screen ke tracks stop, stream chhod di jati hai, sab ko "stop" ka message (FR-015). */
   stopScreenShare() {
     if (!this.screenStream) return;
     const stream = this.screenStream;
@@ -463,8 +567,82 @@ export class MeetingClient {
       t.onended = null;
       t.stop();
     });
-    this.replaceVideoTrack(this.localTracks("video")[0] || null);
-    this.update({ sharing: false });
+    this.replaceScreenTrack(null);
+    this.update({ sharing: false, screenStream: null });
+    this.broadcastMediaState();
+  }
+
+  /**
+   * Bolne wale ki pehchaan (tile highlight): remote audio receivers ka SSRC audioLevel, aur apni awaz ke
+   * liye Web Audio analyser (dono na milein to highlight nahi). Room har ~300ms par chalata hai.
+   */
+  pollSpeaking() {
+    const speaking = {};
+    for (const [peerId, peer] of this.peers) {
+      if (this.state.peerMedia[peerId]?.mic === false) continue;
+      for (const t of peer.pc.getTransceivers()) {
+        const receiver = t.receiver;
+        if (
+          receiver?.track?.kind !== "audio" ||
+          typeof receiver.getSynchronizationSources !== "function"
+        ) {
+          continue;
+        }
+        const levels = receiver
+          .getSynchronizationSources()
+          .map((src) => src.audioLevel || 0);
+        if (Math.max(0, ...levels) > SPEAKING_LEVEL) speaking[peerId] = true;
+      }
+    }
+    if (this.state.micOn && this.localAudioLevel() > SPEAKING_LEVEL) {
+      speaking.self = true;
+    }
+    const same =
+      Object.keys(speaking).sort().join() ===
+      Object.keys(this.state.speaking).sort().join();
+    if (!same) this.update({ speaking });
+  }
+
+  /** Apne mic ki awaz (RMS 0..1) analyser se; analyser na ban sake to 0. */
+  localAudioLevel() {
+    const track = this.localTracks("audio")[0];
+    if (!track || !this.f.createAudioContext) return 0;
+    try {
+      if (!this.analyser) {
+        this.audioContext = this.f.createAudioContext();
+        const source = this.audioContext.createMediaStreamSource(
+          this.f.createMediaStream([track]),
+        );
+        this.analyser = this.audioContext.createAnalyser();
+        this.analyser.fftSize = 512;
+        source.connect(this.analyser);
+        this.levelBuffer = new Uint8Array(this.analyser.fftSize);
+      }
+      this.analyser.getByteTimeDomainData(this.levelBuffer);
+      let sum = 0;
+      for (const v of this.levelBuffer) sum += ((v - 128) / 128) ** 2;
+      return Math.sqrt(sum / this.levelBuffer.length);
+    } catch {
+      this.f.createAudioContext = null; // dobara koshish nahi
+      return 0;
+    }
+  }
+
+  /** Speaking detection shuru (room join ke baad). */
+  startSpeakingDetection(intervalMs = 300) {
+    this.stopSpeakingDetection();
+    this.speakingTimer = setInterval(() => this.pollSpeaking(), intervalMs);
+  }
+
+  /** Speaking detection aur audio context band. */
+  stopSpeakingDetection() {
+    if (this.speakingTimer) clearInterval(this.speakingTimer);
+    this.speakingTimer = null;
+    if (this.audioContext) {
+      this.audioContext.close?.();
+      this.audioContext = null;
+      this.analyser = null;
+    }
   }
 
   /** Ek peer ka connection, channel aur stream band (peer_left; host removal mein bhi yahi, FR-017). */
@@ -479,14 +657,18 @@ export class MeetingClient {
       }
       peer.pc.close();
     }
-    const remoteStreams = { ...this.state.remoteStreams };
-    delete remoteStreams[peerId];
-    const peerErrors = { ...this.state.peerErrors };
-    delete peerErrors[peerId];
+    const without = (map) => {
+      const copy = { ...map };
+      delete copy[peerId];
+      return copy;
+    };
     this.update({
       participants: this.state.participants.filter((p) => p.peer_id !== peerId),
-      remoteStreams,
-      peerErrors,
+      remoteStreams: without(this.state.remoteStreams),
+      remoteScreens: without(this.state.remoteScreens),
+      peerMedia: without(this.state.peerMedia),
+      speaking: without(this.state.speaking),
+      peerErrors: without(this.state.peerErrors),
     });
   }
 
@@ -497,6 +679,7 @@ export class MeetingClient {
 
   /** Camera, mic aur screen ke saare local tracks stop (device ki light band ho jaye). */
   stopLocalTracks() {
+    this.stopSpeakingDetection();
     this.stopScreenShare();
     this.localStream?.getTracks().forEach((t) => t.stop());
   }
