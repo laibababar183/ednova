@@ -13,6 +13,14 @@ Protocol (JSON messages):
   - mute: server -> that participant only {"type": "muted_by_host"}; the client turns its mic off (the user
     may unmute again, decided with the user).
   - end (API-12): every socket gets error "meeting_ended" and closes with 4410; new joins are refused.
+- Waiting room (addition to the SRS text, approved by the user; Figure 4.14 scene 2): a person who must wait
+  is NOT put in the room. They get {"type": "waiting"} and nothing else: no peer list, no peer_joined/left,
+  no signals (their own "signal" messages are refused with error "not_admitted"), so no chat either, and no
+  participant record. The host gets {"type": "waiting_list", "waiting": [{"user_id", "name"}]} on every
+  change (and right after their welcome when someone is already waiting). On the host's REST admit the
+  waiting socket gets {"type": "admitted"}; the client then fetches ICE servers (now allowed) and sends
+  {"type": "ready"}, and only then the normal join runs (welcome, peer_joined, record). Deny sends error
+  "admission_denied" and closes with 4406.
 - client -> server: {"type": "signal", "to": peer_id, "data": {...}} is relayed only to that peer in the
   same meeting as {"type": "signal", "from": peer_id, "data": {...}} (SDP offer/answer, ICE candidates).
 - errors: {"type": "error", "code", "message"} and the socket closes with a 44xx code (CLOSE_CODES).
@@ -54,7 +62,11 @@ CLOSE_CODES = {
     "meeting_full": 4429,
     "replaced": 4409,
     "bad_message": 4400,
+    "admission_denied": 4406,
 }
+
+READY_TIMEOUT_SECONDS = 30  # admit ke baad client ICE la kar "ready" bheje
+DENIED_MESSAGE = "The host didn't let you in."
 
 
 @dataclass
@@ -71,6 +83,20 @@ class Peer:
     def public(self) -> dict:
         """Doosre participants ko dikhne wali info (FR-016)."""
         return {"peer_id": self.peer_id, "user_id": str(self.user_id), "name": self.name, "is_host": self.is_host}
+
+
+@dataclass
+class Waiter:
+    """Waiting room mein intezar karta shakhs; host ka faisla (admitted / denied / ended) event se aata hai."""
+
+    peer: Peer
+    event: asyncio.Event = field(default_factory=asyncio.Event)
+    decision: str = ""
+
+    def decide(self, decision: str) -> None:
+        """Faisla likh kar intezar khatam karta hai."""
+        self.decision = decision
+        self.event.set()
 
 
 class MeetingFull(Exception):
@@ -95,6 +121,8 @@ class MeetingHub:
         # FR-017: is process mein khatam hui meetings aur hataye gaye users (DB ke saath join ki race band)
         self.ended: set[str] = set()
         self.removed: dict[str, set[ObjectId]] = {}
+        # Waiting room: link -> user_id -> Waiter (room ki ginti mein nahi)
+        self.waiting: dict[str, dict[ObjectId, Waiter]] = {}
         self._lock = asyncio.Lock()
 
     def peers(self, link: str) -> list[Peer]:
@@ -147,11 +175,63 @@ class MeetingHub:
         return next((p for p in self.peers(link) if p.user_id == user_id), None)
 
     async def end_room(self, link: str) -> list[Peer]:
-        """API-12: room band aur meeting "ended" (naye join ruk jate hain); jo andar the un ki list."""
+        """API-12: room band aur meeting "ended" (naye join ruk jate hain); jo andar the un ki list.
+
+        Intezar karne walon ka faisla "ended" (un ko bhi band karna caller ka kaam, list mein shamil).
+        """
         async with self._lock:
             self.ended.add(link)
             self.removed.pop(link, None)
-            return list(self.rooms.pop(link, {}).values())
+            waiters = list(self.waiting.pop(link, {}).values())
+            for waiter in waiters:
+                waiter.decide("ended")
+            return list(self.rooms.pop(link, {}).values()) + [w.peer for w in waiters]
+
+    async def add_waiting(self, link: str, waiter: Waiter) -> Waiter | None:
+        """Intezar mein daalta hai; isi user ka purana intezar ho to use wapas deta hai (naya tab)."""
+        async with self._lock:
+            if link in self.ended:
+                raise JoinRefused("meeting_ended")
+            if waiter.peer.user_id in self.removed.get(link, set()):
+                raise JoinRefused("meeting_removed")
+            room = self.waiting.setdefault(link, {})
+            old = room.get(waiter.peer.user_id)
+            room[waiter.peer.user_id] = waiter
+            return old
+
+    async def drop_waiting(self, link: str, waiter: Waiter) -> bool:
+        """Intezar se nikalta hai (chala gaya ya faisla ho gaya); True agar abhi tak list mein tha."""
+        async with self._lock:
+            room = self.waiting.get(link, {})
+            if room.get(waiter.peer.user_id) is not waiter:
+                return False
+            room.pop(waiter.peer.user_id)
+            if not room:
+                self.waiting.pop(link, None)
+            return True
+
+    def is_waiting(self, link: str, user_id: ObjectId) -> bool:
+        """Ye user is meeting ke waiting room mein hai?"""
+        return user_id in self.waiting.get(link, {})
+
+    def waiting_list(self, link: str) -> list[dict]:
+        """Host ke liye intezar walon ki list (pehle aane wala pehle)."""
+        return [{"user_id": str(w.peer.user_id), "name": w.peer.name} for w in self.waiting.get(link, {}).values()]
+
+    def waiting_user_ids(self, link: str) -> list[ObjectId]:
+        """Intezar walon ke user ids, aane ki tarteeb se."""
+        return list(self.waiting.get(link, {}).keys())
+
+    async def decide(self, link: str, user_id: ObjectId, decision: str) -> Waiter | None:
+        """Host ka faisla: waiter ko list se nikal kar faisla deta hai; na mile to None."""
+        async with self._lock:
+            room = self.waiting.get(link, {})
+            waiter = room.pop(user_id, None)
+            if not room:
+                self.waiting.pop(link, None)
+        if waiter is not None:
+            waiter.decide(decision)
+        return waiter
 
     async def remove_user(self, link: str, user_id: ObjectId) -> tuple[Peer | None, list[Peer]]:
         """FR-017: user ko room se nikalta hai aur dobara join rokta hai; (hataya gaya peer, baqi peers)."""
@@ -229,14 +309,18 @@ async def meeting_session(websocket: WebSocket, link: str, settings: Settings, d
     peer = Peer(
         websocket=websocket, user_id=user["_id"], name=user["name"], is_host=meeting["host_user_id"] == user["_id"]
     )
+    # Waiting room: admit hone tak room, peers, signaling aur participant record kuch nahi
+    if meeting_service.needs_admission(meeting, user["_id"]) and not await wait_for_admission(
+        websocket, link, peer, hub
+    ):
+        return
     try:
         others, old = await hub.join(link, peer, settings.meeting_max_participants)
     except MeetingFull:
         await reject(websocket, "meeting_full", "This meeting is full. Please try again later.")
         return
     except JoinRefused as exc:
-        error = meeting_service.ended() if exc.code == "meeting_ended" else meeting_service.removed()
-        await reject(websocket, error.error, error.message)
+        await reject_refused(websocket, exc)
         return
     # Room mein aate hi try/finally: beech mein kahin bhi cancel ho to bhi peer nikle aur record poora ho
     try:
@@ -253,6 +337,9 @@ async def meeting_session(websocket: WebSocket, link: str, settings: Settings, d
         }
         await send(peer, welcome)
         await broadcast(others, {"type": "peer_joined", "peer": peer.public()})
+        if peer.is_host and hub.waiting_list(link):
+            # baad mein aane wale host ko bhi foran intezar walon ki list (koi intezar mein ho to)
+            await send(peer, waiting_list_message(hub, link))
         await relay_loop(websocket, link, peer, hub)
     except WebSocketDisconnect:
         pass
@@ -318,3 +405,126 @@ async def remove_from_meeting(hub: MeetingHub, link: str, user_id: ObjectId) -> 
 async def mute_participant(peer: Peer) -> None:
     """FR-017: sirf us participant ko "muted_by_host"; client mic band karta hai (user khud unmute kar sakta hai)."""
     await send(peer, {"type": "muted_by_host"})
+
+
+# ------------------------------------------------------------------ Waiting room (user-approved addition)
+
+
+async def reject_refused(websocket: WebSocket, exc: "JoinRefused") -> None:
+    """Hub ne join/intezar se inkaar kiya: meeting khatam (4410) ya user hataya gaya (4403)."""
+    error = meeting_service.ended() if exc.code == "meeting_ended" else meeting_service.removed()
+    await reject(websocket, error.error, error.message)
+
+
+def waiting_list_message(hub: MeetingHub, link: str) -> dict:
+    """Host ko jane wali intezar walon ki poori list."""
+    return {"type": "waiting_list", "waiting": hub.waiting_list(link)}
+
+
+async def notify_hosts(hub: MeetingHub, link: str) -> None:
+    """Room mein maujood host ko nayi intezar list (host na ho to kisi ko nahi)."""
+    message = waiting_list_message(hub, link)
+    await broadcast([p for p in hub.peers(link) if p.is_host], message)
+
+
+async def _waiting_listener(websocket: WebSocket, peer: Peer) -> None:
+    """Intezar ke dauran: sirf ping ka jawab; signal ya kuch aur "not_admitted" (relay kabhi nahi)."""
+    while True:
+        text = await websocket.receive_text()
+        try:
+            message = json.loads(text) if len(text) <= MAX_MESSAGE_CHARS else None
+        except ValueError:
+            message = None
+        if isinstance(message, dict) and message.get("type") == "ping":
+            await send(peer, {"type": "pong"})
+        else:
+            await send(peer, {"type": "error", "code": "not_admitted", "message": "Wait until the host lets you in."})
+
+
+async def _await_decision(websocket: WebSocket, peer: Peer, waiter: Waiter) -> str:
+    """Host ke faisle ka intezar; socket band ho jaye to "left".
+
+    anyio task group is liye ke session cancel ho (server band, test client close) to cancel sahi tarah
+    upar tak jaye; khule asyncio tasks anyio ke cancel scope se bahar reh jate.
+    """
+    result = "left"
+
+    async with anyio.create_task_group() as group:
+
+        async def listen() -> None:
+            """Socket band hone tak sunta hai, phir intezar khatam."""
+            try:
+                await _waiting_listener(websocket, peer)
+            except (WebSocketDisconnect, RuntimeError):
+                pass
+            group.cancel_scope.cancel()
+
+        async def decided() -> None:
+            """Host ka faisla aate hi intezar khatam."""
+            nonlocal result
+            await waiter.event.wait()
+            result = waiter.decision
+            group.cancel_scope.cancel()
+
+        group.start_soon(listen)
+        group.start_soon(decided)
+    return result
+
+
+async def _await_ready(websocket: WebSocket, peer: Peer) -> bool:
+    """Admit ke baad client ICE servers la kar "ready" bhejta hai; der ho ya band ho to False."""
+    try:
+        async with asyncio.timeout(READY_TIMEOUT_SECONDS):
+            while True:
+                message = json.loads(await websocket.receive_text())
+                if isinstance(message, dict) and message.get("type") == "ready":
+                    return True
+                if isinstance(message, dict) and message.get("type") == "ping":
+                    await send(peer, {"type": "pong"})
+    except (TimeoutError, ValueError, WebSocketDisconnect):
+        return False
+
+
+async def wait_for_admission(websocket: WebSocket, link: str, peer: Peer, hub: MeetingHub) -> bool:
+    """Waiting room: host ke admit karne tak intezar; True tab jab andar aana hai (normal join phir chalta hai)."""
+    waiter = Waiter(peer=peer)
+    try:
+        old = await hub.add_waiting(link, waiter)
+    except JoinRefused as exc:
+        await reject_refused(websocket, exc)
+        return False
+    if old is not None:
+        old.decide("replaced")
+        await reject(old.peer.websocket, "replaced", "You joined this meeting from another tab.")
+    await send(peer, {"type": "waiting"})
+    await notify_hosts(hub, link)
+    try:
+        decision = await _await_decision(websocket, peer, waiter)
+    finally:
+        with anyio.CancelScope(shield=True):
+            if await hub.drop_waiting(link, waiter):
+                await notify_hosts(hub, link)
+    if decision == "denied":
+        await reject(websocket, "admission_denied", DENIED_MESSAGE)
+        return False
+    if decision != "admitted":
+        return False  # chala gaya, naya tab, ya meeting khatam (wahan socket band ho chuka)
+    await send(peer, {"type": "admitted"})
+    if not await _await_ready(websocket, peer):
+        await reject(websocket, "bad_message", "Please join the meeting again.")
+        return False
+    return True
+
+
+async def admit(hub: MeetingHub, link: str, user_ids: list[ObjectId]) -> None:
+    """Host ka admit (DB mein pehle likha ja chuka): har waiter ko "admitted", host ko nayi list."""
+    for user_id in user_ids:
+        await hub.decide(link, user_id, "admitted")
+    await notify_hosts(hub, link)
+
+
+async def deny(hub: MeetingHub, link: str, user_id: ObjectId) -> bool:
+    """Host ka deny: waiter ko "denied" (us ka socket 4406 se band hota hai); na mile to False."""
+    waiter = await hub.decide(link, user_id, "denied")
+    await notify_hosts(hub, link)
+    return waiter is not None

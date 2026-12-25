@@ -10,9 +10,26 @@ MAX_TITLE_CHARS = 120
 
 
 class MeetingCreate(BaseModel):
-    """API-10 request: optional meeting title (UC-09 step 2)."""
+    """API-10 request: optional meeting title (UC-09 step 2) aur waiting room (Figure 4.14 scene 2).
+
+    Waiting room SRS ke text se addition hai, user ki manzoori se; default on (storyboard jaisa).
+    """
 
     title: str | None = Field(default=None, max_length=MAX_TITLE_CHARS)
+    waiting_room: bool = True
+
+
+class WaitingRoomUpdate(BaseModel):
+    """Host meeting ke dauran waiting room on/off kare."""
+
+    enabled: bool
+
+
+class WaitingRoomOut(BaseModel):
+    """Toggle ka jawab: nayi halat, aur off karne par kitne log andar aaye."""
+
+    waiting_room: bool
+    admitted: int
 
 
 class ActiveParticipant(BaseModel):
@@ -34,6 +51,9 @@ class MeetingOut(BaseModel):
     share_url: str
     is_host: bool
     max_participants: int
+    # Waiting room: jo abhi admit nahi hua use participants ki list nahi milti (khali), needs_admission true
+    waiting_room: bool
+    needs_admission: bool
     active_participants: list[ActiveParticipant]
     created_at: datetime
     started_at: datetime | None
@@ -44,7 +64,7 @@ class HostActionOut(BaseModel):
     """FR-017 host action (mute / remove) ka jawab: kis par kya hua."""
 
     user_id: str
-    action: Literal["muted", "removed"]
+    action: Literal["muted", "removed", "admitted", "denied"]
 
 
 class IceServer(BaseModel):

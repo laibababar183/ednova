@@ -2,7 +2,8 @@
 (remove, mute), ICE servers, signaling socket.
 
 FR-013, FR-014, FR-016, FR-017, BR-06, TBD-04, NFR-05. Remove and mute are additions approved by the user
-(FR-017 asks for them; the SRS lists only API-12 for ending).
+(FR-017 asks for them; the SRS lists only API-12 for ending). The waiting room (admit / deny / on-off) is an
+addition to the SRS text approved by the user (Figure 4.14 scene 2).
 """
 
 from fastapi import APIRouter, WebSocket
@@ -11,7 +12,14 @@ from starlette.concurrency import run_in_threadpool
 from app.core.db import utcnow
 from app.core.deps import CurrentUser, DbDep, SettingsDep
 from app.core.rate_limit import check_rate_limit
-from app.models.meeting import HostActionOut, IceServersOut, MeetingCreate, MeetingOut
+from app.models.meeting import (
+    HostActionOut,
+    IceServersOut,
+    MeetingCreate,
+    MeetingOut,
+    WaitingRoomOut,
+    WaitingRoomUpdate,
+)
 from app.services import course_service, meeting_service, signaling
 
 router = APIRouter(tags=["meetings"])
@@ -22,7 +30,7 @@ def create(course_id: str, body: MeetingCreate, user: CurrentUser, db: DbDep, se
     """API-10, FR-013, UC-09: apne course par meeting; link sirf kamyab save ke baad (429 creation quota)."""
     course = course_service.get_owned_course(db, user["_id"], course_id)
     check_rate_limit(db, "meeting_create", user["_id"], settings.meeting_create_rate_per_minute)
-    meeting = meeting_service.create_meeting(db, settings, user, course, body.title)
+    meeting = meeting_service.create_meeting(db, settings, user, course, body.title, body.waiting_room)
     return meeting_service.meeting_out(settings, meeting, user["_id"], [])
 
 
@@ -76,11 +84,69 @@ async def mute(link: str, user_id: str, user: CurrentUser, db: DbDep, websocket_
     return HostActionOut(user_id=str(target), action="muted")
 
 
+@router.post("/api/meetings/{link}/waiting/{user_id}/admit")
+async def admit(
+    link: str, user_id: str, user: CurrentUser, db: DbDep, settings: SettingsDep, websocket_hub: signaling.HubDep
+) -> HostActionOut:
+    """Waiting room (BR-06): sirf host intezar wale ko andar bulaye; room bhara ho to 409."""
+    meeting = await run_in_threadpool(meeting_service.find_meeting, db, link)
+    meeting_service.require_host(meeting, user["_id"])
+    target = meeting_service.parse_target(meeting, user_id)
+    if not websocket_hub.is_waiting(link, target):
+        raise meeting_service.waiting_not_found()
+    if len(websocket_hub.peers(link)) >= settings.meeting_max_participants:
+        raise meeting_service.meeting_full_error()
+    await run_in_threadpool(meeting_service.admit_users, db, meeting, [target])
+    await signaling.admit(websocket_hub, link, [target])
+    return HostActionOut(user_id=str(target), action="admitted")
+
+
+@router.post("/api/meetings/{link}/waiting/{user_id}/deny")
+async def deny(link: str, user_id: str, user: CurrentUser, db: DbDep, websocket_hub: signaling.HubDep) -> HostActionOut:
+    """Waiting room (BR-06): sirf host inkaar kare; wo shakhs dobara ask kar sakta hai (user ka faisla)."""
+    meeting = await run_in_threadpool(meeting_service.find_meeting, db, link)
+    meeting_service.require_host(meeting, user["_id"])
+    target = meeting_service.parse_target(meeting, user_id)
+    if not await signaling.deny(websocket_hub, link, target):
+        raise meeting_service.waiting_not_found()
+    return HostActionOut(user_id=str(target), action="denied")
+
+
+@router.post("/api/meetings/{link}/waiting-room")
+async def waiting_room(
+    link: str,
+    body: WaitingRoomUpdate,
+    user: CurrentUser,
+    db: DbDep,
+    settings: SettingsDep,
+    websocket_hub: signaling.HubDep,
+) -> WaitingRoomOut:
+    """Host meeting ke dauran waiting room on/off kare; off par intezar wale (jagah tak) andar aa jate hain."""
+    meeting = await run_in_threadpool(meeting_service.find_meeting, db, link)
+    meeting_service.require_host(meeting, user["_id"])
+    await run_in_threadpool(meeting_service.set_waiting_room, db, meeting, body.enabled)
+    admitted = []
+    if body.enabled:
+        # jo pehle se andar hain wo refresh par intezar mein na jayein
+        inside = [p.user_id for p in websocket_hub.peers(link) if not p.is_host]
+        await run_in_threadpool(meeting_service.admit_users, db, meeting, inside)
+    else:
+        room_left = settings.meeting_max_participants - len(websocket_hub.peers(link))
+        admitted = websocket_hub.waiting_user_ids(link)[: max(0, room_left)]
+        await run_in_threadpool(meeting_service.admit_users, db, meeting, admitted)
+        await signaling.admit(websocket_hub, link, admitted)
+    return WaitingRoomOut(waiting_room=body.enabled, admitted=len(admitted))
+
+
 @router.get("/api/meetings/{link}/ice-servers")
 def ice_servers(link: str, user: CurrentUser, db: DbDep, settings: SettingsDep) -> IceServersOut:
-    """TBD-04: STUN/TURN sirf us ko jo is meeting mein aa sakta hai; TURN credential kabhi client code mein nahi."""
+    """TBD-04: STUN/TURN sirf us ko jo is meeting mein aa sakta hai; TURN credential kabhi client code mein nahi.
+
+    Waiting room: host ke admit karne se pehle 403 (intezar wale ko TURN credentials nahi milte).
+    """
     meeting = meeting_service.find_meeting(db, link)
     meeting_service.check_can_join(meeting, user["_id"])
+    meeting_service.check_admitted(meeting, user["_id"])
     return meeting_service.ice_servers(settings)
 
 

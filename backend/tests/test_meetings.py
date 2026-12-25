@@ -51,9 +51,15 @@ def client(mdb: Database) -> Iterator[TestClient]:
         yield client
 
 
-def create_meeting(client: TestClient, user: dict, course_id: str, title: str | None = None):
-    """API-10 call."""
-    return client.post(f"/api/courses/{course_id}/meetings", json={"title": title}, headers=user["headers"])
+def create_meeting(
+    client: TestClient, user: dict, course_id: str, title: str | None = None, waiting_room: bool = False
+):
+    """API-10 call. Purane tests waiting room ke baghair (seedha join); waiting room tests True dete hain."""
+    return client.post(
+        f"/api/courses/{course_id}/meetings",
+        json={"title": title, "waiting_room": waiting_room},
+        headers=user["headers"],
+    )
 
 
 @pytest.fixture
@@ -581,3 +587,296 @@ def test_hub_refuses_joins_racing_with_end_or_remove() -> None:
         assert refused.value.code == "meeting_ended"
 
     asyncio.run(scenario())
+
+
+# ------------------------------------------------------------------ Waiting room (user-approved addition)
+
+
+@pytest.fixture
+def wsetup(client: TestClient, mdb: Database) -> dict:
+    """Waiting room wali meeting: host, guest (intezar karega) aur ek teesra student."""
+    host = signup(client, email="host@example.com", name="Host Ali")
+    guest = signup(client, email="guest@example.com", name="Guest Sara")
+    third = signup(client, email="third@example.com", name="Bilal")
+    for user, name in ((host, "Host Ali"), (guest, "Guest Sara"), (third, "Bilal")):
+        user["name"] = name
+    course_id = add_course(mdb, host["id"])
+    meeting = create_meeting(client, host, course_id, waiting_room=True).json()
+    return {"host": host, "guest": guest, "third": third, "link": meeting["id"], "meeting": meeting}
+
+
+def waiting_url(link: str, user_id: str, action: str) -> str:
+    """Admit / deny path."""
+    return f"/api/meetings/{link}/waiting/{user_id}/{action}"
+
+
+def waiting_list(*users: dict) -> dict:
+    """Host ko jane wali list ka expected message."""
+    return {"type": "waiting_list", "waiting": [{"user_id": u["id"], "name": u["name"]} for u in users]}
+
+
+def admit_and_enter(socket) -> dict:
+    """Admit ke baad client "ready" bhejta hai aur welcome milta hai."""
+    assert socket.receive_json() == {"type": "admitted"}
+    socket.send_json({"type": "ready"})
+    welcome = socket.receive_json()
+    assert welcome["type"] == "welcome"
+    return welcome
+
+
+def recorded_ids(mdb: Database, link: str) -> list[str]:
+    """Participants record mein kin ke user ids hain."""
+    return [str(p["user_id"]) for p in mdb.meetings.find_one({"link_token": link})["participants"]]
+
+
+def test_create_meeting_has_waiting_room_on_by_default(client: TestClient, mdb: Database, setup) -> None:
+    response = client.post(
+        f"/api/courses/{setup['course_id']}/meetings", json={}, headers=setup["host"]["headers"]
+    ).json()
+    assert response["waiting_room"] is True and response["needs_admission"] is False
+    doc = mdb.meetings.find_one({"link_token": response["id"]})
+    assert doc["waiting_room"] is True and doc["admitted_user_ids"] == []
+    assert setup["meeting"]["waiting_room"] is False
+
+
+def test_waiting_user_gets_no_participant_list_but_host_does(client: TestClient, wsetup) -> None:
+    with connect(client, wsetup["link"], wsetup["host"]["token"]) as host:
+        host.receive_json()
+        guest_view = client.get(f"/api/meetings/{wsetup['link']}", headers=wsetup["guest"]["headers"]).json()
+        assert guest_view["needs_admission"] is True and guest_view["active_participants"] == []
+        host_view = client.get(f"/api/meetings/{wsetup['link']}", headers=wsetup["host"]["headers"]).json()
+        assert [p["name"] for p in host_view["active_participants"]] == ["Host Ali"]
+
+
+def test_waiting_user_gets_no_turn_credentials_until_admitted(mdb: Database) -> None:
+    turn = {"turn_urls": "turn:turn.example.com:3478", "turn_username": "u", "turn_credential": "secret-c"}
+    with make_client(mdb, **turn) as client:
+        host = signup(client, email="host@example.com", name="Host Ali")
+        guest = signup(client, email="guest@example.com", name="Guest Sara")
+        link = create_meeting(client, host, add_course(mdb, host["id"]), waiting_room=True).json()["id"]
+        refused = client.get(f"/api/meetings/{link}/ice-servers", headers=guest["headers"])
+        assert refused.status_code == 403 and refused.json()["error"] == "waiting_for_host"
+        assert "secret-c" not in refused.text and "turn.example.com" not in refused.text
+        assert client.get(f"/api/meetings/{link}/ice-servers", headers=host["headers"]).status_code == 200
+        with connect(client, link, host["token"]) as host_ws:
+            host_ws.receive_json()
+            with connect(client, link, guest["token"]) as guest_ws:
+                assert guest_ws.receive_json() == {"type": "waiting"}
+                host_ws.receive_json()  # waiting_list
+                assert client.post(waiting_url(link, guest["id"], "admit"), headers=host["headers"]).status_code == 200
+                assert guest_ws.receive_json() == {"type": "admitted"}
+                body = client.get(f"/api/meetings/{link}/ice-servers", headers=guest["headers"]).json()
+                assert body["ice_servers"][1]["credential"] == "secret-c"
+
+
+def test_waiting_user_sees_and_sends_no_signals_and_is_not_recorded(client: TestClient, mdb: Database, wsetup) -> None:
+    link = wsetup["link"]
+    with connect(client, link, wsetup["host"]["token"]) as host:
+        host.receive_json()
+        with connect(client, link, wsetup["guest"]["token"]) as guest:
+            assert guest.receive_json() == {"type": "waiting"}
+            assert host.receive_json() == waiting_list(wsetup["guest"])
+            # third ko host admit karta hai; guest ko na peer_joined milta hai na koi signal
+            with connect(client, link, wsetup["third"]["token"]) as third:
+                assert third.receive_json() == {"type": "waiting"}
+                assert host.receive_json() == waiting_list(wsetup["guest"], wsetup["third"])
+                client.post(waiting_url(link, wsetup["third"]["id"], "admit"), headers=wsetup["host"]["headers"])
+                assert host.receive_json() == waiting_list(wsetup["guest"])
+                third_welcome = admit_and_enter(third)
+                assert [p["name"] for p in third_welcome["peers"]] == ["Host Ali"]
+                assert host.receive_json()["type"] == "peer_joined"
+                host_id = third_welcome["peers"][0]["peer_id"]
+                third.send_json({"type": "signal", "to": host_id, "data": {"chat": "hello"}})
+                assert host.receive_json()["type"] == "signal"
+                # guest ka signal relay nahi hota
+                guest.send_json({"type": "signal", "to": host_id, "data": {"chat": "sneak"}})
+                error = guest.receive_json()
+                assert error == {"type": "error", "code": "not_admitted", "message": "Wait until the host lets you in."}
+                nothing_else_queued(guest)
+                nothing_else_queued(host)
+                active = client.get(f"/api/meetings/{link}", headers=wsetup["host"]["headers"]).json()
+                assert sorted(p["name"] for p in active["active_participants"]) == ["Bilal", "Host Ali"]
+            assert host.receive_json()["type"] == "peer_left"  # third chala gaya
+            assert wsetup["guest"]["id"] not in recorded_ids(mdb, link)
+            assert wsetup["third"]["id"] in recorded_ids(mdb, link)
+        assert host.receive_json() == waiting_list()  # guest chala gaya
+    assert wsetup["guest"]["id"] not in recorded_ids(mdb, link)
+
+
+def test_host_admits_and_the_user_joins_and_later_rejoins_without_waiting(
+    client: TestClient, mdb: Database, wsetup
+) -> None:
+    link = wsetup["link"]
+    with connect(client, link, wsetup["host"]["token"]) as host:
+        host.receive_json()
+        with connect(client, link, wsetup["guest"]["token"]) as guest:
+            guest.receive_json()
+            host.receive_json()
+            response = client.post(waiting_url(link, wsetup["guest"]["id"], "admit"), headers=wsetup["host"]["headers"])
+            assert response.json() == {"user_id": wsetup["guest"]["id"], "action": "admitted"}
+            assert host.receive_json() == waiting_list()
+            welcome = admit_and_enter(guest)
+            assert host.receive_json() == {"type": "peer_joined", "peer": welcome["you"]}
+            assert wsetup["guest"]["id"] in recorded_ids(mdb, link)
+        host.receive_json()  # peer_left
+        with connect(client, link, wsetup["guest"]["token"]) as again:
+            assert again.receive_json()["type"] == "welcome"  # dobara intezar nahi
+    doc = mdb.meetings.find_one({"link_token": link})
+    assert doc["admitted_user_ids"] == [ObjectId(wsetup["guest"]["id"])]
+
+
+def test_deny_closes_the_waiting_socket_and_the_user_may_ask_again(client: TestClient, mdb: Database, wsetup) -> None:
+    link = wsetup["link"]
+    with connect(client, link, wsetup["host"]["token"]) as host:
+        host.receive_json()
+        with connect(client, link, wsetup["guest"]["token"]) as guest:
+            guest.receive_json()
+            host.receive_json()
+            response = client.post(waiting_url(link, wsetup["guest"]["id"], "deny"), headers=wsetup["host"]["headers"])
+            assert response.json() == {"user_id": wsetup["guest"]["id"], "action": "denied"}
+            assert expect_close(guest, "admission_denied")["message"] == "The host didn't let you in."
+            assert host.receive_json() == waiting_list()
+        with connect(client, link, wsetup["guest"]["token"]) as again:
+            assert again.receive_json() == {"type": "waiting"}
+            assert host.receive_json() == waiting_list(wsetup["guest"])
+    assert wsetup["guest"]["id"] not in recorded_ids(mdb, link)
+    assert mdb.meetings.find_one({"link_token": link})["admitted_user_ids"] == []
+
+
+def test_host_who_joins_later_gets_the_waiting_list(client: TestClient, wsetup) -> None:
+    with connect(client, wsetup["link"], wsetup["guest"]["token"]) as guest:
+        assert guest.receive_json() == {"type": "waiting"}
+        with connect(client, wsetup["link"], wsetup["host"]["token"]) as host:
+            welcome = host.receive_json()
+            assert welcome["type"] == "welcome" and welcome["peers"] == []
+            assert host.receive_json() == waiting_list(wsetup["guest"])
+
+
+@pytest.mark.parametrize("action", ["admit", "deny"])
+def test_admit_and_deny_are_host_only_and_checked(client: TestClient, wsetup, action: str) -> None:
+    link, guest = wsetup["link"], wsetup["guest"]
+    with connect(client, link, guest["token"]) as waiting:
+        waiting.receive_json()
+        url = waiting_url(link, guest["id"], action)
+        refused = client.post(url, headers=wsetup["third"]["headers"])
+        assert refused.status_code == 403 and refused.json()["error"] == "not_meeting_host"
+        assert client.post(url).status_code == 401
+        missing = client.post(waiting_url(link, wsetup["third"]["id"], action), headers=wsetup["host"]["headers"])
+        assert missing.status_code == 404 and missing.json()["error"] == "waiting_not_found"
+        assert (
+            client.post(waiting_url("wrong", guest["id"], action), headers=wsetup["host"]["headers"]).status_code == 404
+        )
+        nothing_else_queued(waiting)  # abhi bhi intezar mein
+        assert client.post(end_url(link), headers=wsetup["host"]["headers"]).status_code == 200
+        expect_close(waiting, "meeting_ended")  # end par intezar walon ka socket bhi band
+        assert client.post(url, headers=wsetup["host"]["headers"]).status_code == 410
+
+
+def test_toggle_is_host_only(client: TestClient, wsetup) -> None:
+    url = f"/api/meetings/{wsetup['link']}/waiting-room"
+    refused = client.post(url, json={"enabled": False}, headers=wsetup["guest"]["headers"])
+    assert refused.status_code == 403 and refused.json()["error"] == "not_meeting_host"
+    assert client.post(url, json={"enabled": False}).status_code == 401
+    assert client.post(url, json={"enabled": "maybe"}, headers=wsetup["host"]["headers"]).status_code == 400
+
+
+def test_admit_into_a_full_room_gives_409_and_toggle_off_admits_while_there_is_room(mdb: Database) -> None:
+    with make_client(mdb, meeting_max_participants=2) as client:
+        host, a, b, c = (signup(client, email=f"u{i}@example.com", name=f"U{i}") for i in range(4))
+        link = create_meeting(client, host, add_course(mdb, host["id"]), waiting_room=True).json()["id"]
+        with connect(client, link, host["token"]) as host_ws, connect(client, link, a["token"]) as a_ws:
+            host_ws.receive_json()
+            a_ws.receive_json()
+            host_ws.receive_json()
+            with connect(client, link, b["token"]) as b_ws, connect(client, link, c["token"]) as c_ws:
+                b_ws.receive_json()
+                c_ws.receive_json()
+                host_ws.receive_json()
+                host_ws.receive_json()
+                client.post(waiting_url(link, a["id"], "admit"), headers=host["headers"])
+                host_ws.receive_json()
+                admit_and_enter(a_ws)
+                host_ws.receive_json()  # peer_joined (a)
+                full = client.post(waiting_url(link, b["id"], "admit"), headers=host["headers"])
+                assert full.status_code == 409 and full.json()["error"] == "meeting_full"
+                nothing_else_queued(b_ws)
+                # room bhara hai: toggle off se koi andar nahi aata, sab intezar mein rehte hain
+                off = client.post(
+                    f"/api/meetings/{link}/waiting-room", json={"enabled": False}, headers=host["headers"]
+                )
+                assert off.json() == {"waiting_room": False, "admitted": 0}
+                nothing_else_queued(b_ws)
+                nothing_else_queued(c_ws)
+            assert mdb.meetings.find_one({"link_token": link})["waiting_room"] is False
+
+
+def test_toggle_off_lets_waiting_people_in_and_new_people_join_directly(
+    client: TestClient, mdb: Database, wsetup
+) -> None:
+    link, headers = wsetup["link"], wsetup["host"]["headers"]
+    with connect(client, link, wsetup["host"]["token"]) as host:
+        host.receive_json()
+        with connect(client, link, wsetup["guest"]["token"]) as guest:
+            guest.receive_json()
+            host.receive_json()
+            off = client.post(f"/api/meetings/{link}/waiting-room", json={"enabled": False}, headers=headers)
+            assert off.json() == {"waiting_room": False, "admitted": 1}
+            assert host.receive_json() == waiting_list()
+            admit_and_enter(guest)
+            host.receive_json()  # peer_joined
+            with connect(client, link, wsetup["third"]["token"]) as third:
+                assert third.receive_json()["type"] == "welcome"  # waiting room off: seedha andar
+                host.receive_json()
+                guest.receive_json()
+                # dobara on: jo andar hain wo refresh par intezar nahi karte
+                on = client.post(f"/api/meetings/{link}/waiting-room", json={"enabled": True}, headers=headers)
+                assert on.json() == {"waiting_room": True, "admitted": 0}
+    doc = mdb.meetings.find_one({"link_token": link})
+    assert set(doc["admitted_user_ids"]) == {ObjectId(wsetup["guest"]["id"]), ObjectId(wsetup["third"]["id"])}
+    view = client.get(f"/api/meetings/{link}", headers=wsetup["third"]["headers"]).json()
+    assert view["waiting_room"] is True and view["needs_admission"] is False
+
+
+def test_removed_user_cannot_wait_again(client: TestClient, wsetup) -> None:
+    link = wsetup["link"]
+    with connect(client, link, wsetup["host"]["token"]) as host:
+        host.receive_json()
+        with connect(client, link, wsetup["guest"]["token"]) as guest:
+            guest.receive_json()
+            host.receive_json()
+            client.post(waiting_url(link, wsetup["guest"]["id"], "admit"), headers=wsetup["host"]["headers"])
+            host.receive_json()
+            admit_and_enter(guest)
+            host.receive_json()
+            client.post(action_url(link, wsetup["guest"]["id"], "remove"), headers=wsetup["host"]["headers"])
+        with connect(client, link, wsetup["guest"]["token"]) as again:
+            expect_close(again, "meeting_removed")
+
+
+def test_admitted_user_who_never_says_ready_is_closed(
+    client: TestClient, wsetup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.services.signaling.READY_TIMEOUT_SECONDS", 0.2)
+    with connect(client, wsetup["link"], wsetup["host"]["token"]) as host:
+        host.receive_json()
+        with connect(client, wsetup["link"], wsetup["guest"]["token"]) as guest:
+            guest.receive_json()
+            host.receive_json()
+            client.post(waiting_url(wsetup["link"], wsetup["guest"]["id"], "admit"), headers=wsetup["host"]["headers"])
+            assert host.receive_json() == waiting_list()
+            assert guest.receive_json() == {"type": "admitted"}
+            expect_close(guest, "bad_message")
+        nothing_else_queued(host)  # koi peer_joined nahi
+
+
+def test_deleting_data_removes_the_user_from_admitted_lists(client: TestClient, mdb: Database, wsetup) -> None:
+    link = wsetup["link"]
+    mdb.meetings.update_one({"link_token": link}, {"$set": {"admitted_user_ids": [ObjectId(wsetup["guest"]["id"])]}})
+    response = client.request(
+        "DELETE",
+        "/api/account/data",
+        json={"action": "delete_data", "confirm": "delete_data"},
+        headers=wsetup["guest"]["headers"],
+    )
+    assert response.status_code == 200
+    assert mdb.meetings.find_one({"link_token": link})["admitted_user_ids"] == []

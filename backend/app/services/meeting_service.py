@@ -3,6 +3,10 @@
 FR-013 (unique link + course), FR-014 (valid / invalid / ended link), FR-017 / API-12 / BR-06 (host-only
 end, remove, mute checks), FR-021 groundwork (participant records for M-05 notes access), TBD-04 (ICE servers
 from settings, only for meeting members).
+
+Waiting room (Figure 4.14 scene 2) is an addition to the SRS text, approved by the user: people wait until the
+host admits them. Until then they get no ICE/TURN servers, no participant list, no signaling or chat, and no
+participant record (so M-05 notes are never shown to them).
 """
 
 import secrets
@@ -48,12 +52,29 @@ def participant_not_found() -> AppError:
     return AppError(404, "participant_not_found", "That participant is not in the meeting.")
 
 
+def waiting_for_host() -> AppError:
+    """Waiting room: host ne abhi andar nahi bulaya (ICE/TURN aur baqi meeting data nahi milta)."""
+    return AppError(403, "waiting_for_host", "The host hasn't let you in yet.")
+
+
+def waiting_not_found() -> AppError:
+    """Waiting room: jise admit/deny karna tha wo ab intezar mein nahi."""
+    return AppError(404, "waiting_not_found", "That person is no longer waiting.")
+
+
+def meeting_full_error() -> AppError:
+    """TBD-04: room mein 6 log hon to admit nahi ho sakta."""
+    return AppError(409, "meeting_full", "The meeting is full. Someone has to leave before you can let more people in.")
+
+
 def invalid_target() -> AppError:
     """FR-017: host apne aap ko mute ya remove nahi karta."""
     return AppError(400, "invalid_target", "The host cannot do this to themselves.")
 
 
-def create_meeting(db: Database, settings: Settings, user: dict, course: dict, title: str | None) -> dict:
+def create_meeting(
+    db: Database, settings: Settings, user: dict, course: dict, title: str | None, waiting_room: bool = True
+) -> dict:
     """FR-013, UC-09: course ke saath meeting aur unique link; banane wala host (BR-06).
 
     Link tabhi wapas jata hai jab DB mein meeting save ho chuki ho, takay jhoota link kabhi na dikhe.
@@ -68,6 +89,8 @@ def create_meeting(db: Database, settings: Settings, user: dict, course: dict, t
         "status": "active",
         "participants": [],  # FR-021: har join karne wala (user_id, name, joined_at, left_at)
         "removed_user_ids": [],  # FR-017: hataye gaye log
+        "waiting_room": waiting_room,  # Figure 4.14 scene 2 (user ki manzoori se addition)
+        "admitted_user_ids": [],  # host ne waiting room se andar bulaye log
         "created_at": utcnow(),
         "started_at": None,
         "ended_at": None,
@@ -92,6 +115,36 @@ def check_can_join(meeting: dict, user_id: ObjectId) -> None:
     """Signed-in user join kar sakta hai, jab tak host ne use hataya na ho (FR-014, FR-017)."""
     if user_id in meeting.get("removed_user_ids", []):
         raise removed()
+
+
+def needs_admission(meeting: dict, user_id: ObjectId) -> bool:
+    """Waiting room on ho aur user na host ho na pehle admit hua ho, to intezar karna hai.
+
+    Purani meetings (field nahi) waiting room ke baghair chalti hain. Admit hone ke baad isi meeting mein
+    refresh par dobara intezar nahi (user ka faisla).
+    """
+    if not meeting.get("waiting_room"):
+        return False
+    if meeting["host_user_id"] == user_id:
+        return False
+    return user_id not in meeting.get("admitted_user_ids", [])
+
+
+def check_admitted(meeting: dict, user_id: ObjectId) -> None:
+    """Waiting room: admit se pehle ICE/TURN servers ya doosra meeting data nahi (server par check)."""
+    if needs_admission(meeting, user_id):
+        raise waiting_for_host()
+
+
+def admit_users(db: Database, meeting: dict, user_ids: list[ObjectId]) -> None:
+    """Host ne andar bulaya: ab ye log isi meeting mein seedha aa sakte hain."""
+    if user_ids:
+        db.meetings.update_one({"_id": meeting["_id"]}, {"$addToSet": {"admitted_user_ids": {"$each": user_ids}}})
+
+
+def set_waiting_room(db: Database, meeting: dict, enabled: bool) -> None:
+    """Host meeting ke dauran waiting room on/off karta hai."""
+    db.meetings.update_one({"_id": meeting["_id"]}, {"$set": {"waiting_room": enabled}})
 
 
 def require_host(meeting: dict, user_id: ObjectId) -> None:
@@ -139,6 +192,7 @@ def share_url(settings: Settings, meeting: dict) -> str:
 
 def meeting_out(settings: Settings, meeting: dict, user_id: ObjectId, active: list[ActiveParticipant]) -> MeetingOut:
     """API response; host_user_id aur andar ka _id bahar nahi jate (sirf is_host)."""
+    waiting = needs_admission(meeting, user_id)
     return MeetingOut(
         id=meeting["link_token"],
         course_id=str(meeting["course_id"]),
@@ -148,7 +202,10 @@ def meeting_out(settings: Settings, meeting: dict, user_id: ObjectId, active: li
         share_url=share_url(settings, meeting),
         is_host=meeting["host_user_id"] == user_id,
         max_participants=settings.meeting_max_participants,
-        active_participants=active,
+        waiting_room=bool(meeting.get("waiting_room")),
+        needs_admission=waiting,
+        # intezar wale ko andar walon ke naam nahi dikhte
+        active_participants=[] if waiting else active,
         created_at=meeting["created_at"],
         started_at=meeting.get("started_at"),
         ended_at=meeting.get("ended_at"),
@@ -192,11 +249,24 @@ def ice_servers(settings: Settings) -> IceServersOut:
 
 
 def _delete_meetings(ctx: DeletionContext) -> None:
-    """FR-004: user ki host ki hui meetings mitti hain, aur doosri meetings se us ka participant record."""
+    """FR-004: user ki host ki hui meetings mitti hain, aur doosri meetings se us ka har record
+    (participant entries, removed aur admitted lists)."""
     ctx.db.meetings.delete_many({"host_user_id": ctx.user_id})
     ctx.db.meetings.update_many(
-        {"participants.user_id": ctx.user_id},
-        {"$pull": {"participants": {"user_id": ctx.user_id}, "removed_user_ids": ctx.user_id}},
+        {
+            "$or": [
+                {"participants.user_id": ctx.user_id},
+                {"removed_user_ids": ctx.user_id},
+                {"admitted_user_ids": ctx.user_id},
+            ]
+        },
+        {
+            "$pull": {
+                "participants": {"user_id": ctx.user_id},
+                "removed_user_ids": ctx.user_id,
+                "admitted_user_ids": ctx.user_id,
+            }
+        },
     )
 
 
