@@ -137,6 +137,11 @@ export default function CourseWorkspace({
           >
             Start meeting
           </button>
+          {!course.hidden && (
+            <Link href={`/performance?course=${encodeURIComponent(course.id)}`}>
+              View performance
+            </Link>
+          )}
           <Link href="/dashboard">Back to dashboard</Link>
         </div>
       </header>

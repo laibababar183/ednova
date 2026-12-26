@@ -9,7 +9,7 @@ import { COURSES_CHANGED } from "@/lib/courseEvents";
 import { clearToken, getToken } from "@/lib/auth";
 
 // Sidebar sirf in pages par (signed-in app). Login, register, home aur extension connect par sirf top bar.
-const APP_PATHS = ["/dashboard", "/courses", "/settings"];
+const APP_PATHS = ["/dashboard", "/courses", "/performance", "/settings"];
 const COLLAPSE_KEY = "ednova_sidebar_collapsed";
 // Is se chhoti screen par sidebar overlay ki tarah khulta hai (globals.css ka breakpoint bhi yahi)
 const MOBILE_QUERY = "(max-width: 768px)";
@@ -287,6 +287,22 @@ export default function AppShell({ children, isMobile = defaultIsMobile }) {
               )}
             </ul>
             <ul className="plain-list side-bottom">
+              <li>
+                {/* M-08 performance dashboard (sirf website) */}
+                <Link
+                  href="/performance"
+                  className="side-link"
+                  aria-current={
+                    pathname === "/performance" ? "page" : undefined
+                  }
+                  title="Performance"
+                >
+                  <span className="side-icon" aria-hidden="true">
+                    <Icon name="chart" size={20} />
+                  </span>
+                  <span className="side-label">Performance</span>
+                </Link>
+              </li>
               <li>
                 <Link
                   href="/settings"

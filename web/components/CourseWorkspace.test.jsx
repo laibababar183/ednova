@@ -103,6 +103,13 @@ describe("CourseWorkspace (FR-005, UC-04..UC-07)", () => {
     expect(open.getAttribute("target")).toBe("_blank");
   });
 
+  it("links to the class's performance dashboard (M-08)", async () => {
+    mockFetch(routes());
+    render(<CourseWorkspace courseId="c1" onSignedOut={vi.fn()} />);
+    const link = await screen.findByRole("link", { name: "View performance" });
+    expect(link.getAttribute("href")).toBe("/performance?course=c1");
+  });
+
   it("a hidden class still opens from its link, marked Hidden (Hide class addition)", async () => {
     mockFetch(
       routes({
@@ -117,6 +124,7 @@ describe("CourseWorkspace (FR-005, UC-04..UC-07)", () => {
     });
     expect(screen.getByText("Hidden").className).toBe("chip");
     expect(screen.getByText(/does not update this class/)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "View performance" })).toBeNull();
     const urls = globalThis.fetch.mock.calls.map(([url]) => String(url));
     expect(
       urls.some((u) => u.endsWith("/api/courses?include_hidden=true")),

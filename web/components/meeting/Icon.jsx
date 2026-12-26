@@ -54,6 +54,8 @@ const PATHS = {
     </>
   ),
   close: <path d="M6 6l12 12M18 6 6 18" />,
+  // M-08 sidebar: Performance
+  chart: <path d="M4 20h16M7 16v-5M12 16V6M17 16v-8" />,
   copy: (
     <>
       <rect x="9" y="9" width="11" height="11" rx="2" />

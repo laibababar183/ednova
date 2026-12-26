@@ -70,6 +70,7 @@ describe("AppShell top bar and sidebar (design system app shell)", () => {
       ["Home", "/dashboard"],
       ["Parallel Computing", "/courses/c1"],
       ["Pakistan Studies", "/courses/c2"],
+      ["Performance", "/performance"], // M-08 page ban chuka hai
       ["Settings", "/settings"],
     ]);
     // course: rang ka gol icon (pehla harf), naam aur section
@@ -183,6 +184,7 @@ describe("AppShell top bar and sidebar (design system app shell)", () => {
     expect(isAppPath("/dashboard")).toBe(true);
     expect(isAppPath("/courses/c1")).toBe(true);
     expect(isAppPath("/settings")).toBe(true);
+    expect(isAppPath("/performance")).toBe(true);
     expect(isAppPath("/login")).toBe(false);
     expect(isAppPath("/extension/connect")).toBe(false);
     expect(isAppPath("/dashboarding")).toBe(false);
