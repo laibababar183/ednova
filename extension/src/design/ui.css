@@ -7,10 +7,12 @@
  *   buttons: <button> (primary), .button (link styled as button), .secondary, .danger, .link, .link-button
  *   forms: .field .field-error .checkbox .option .picker .target-picker
  *   surfaces: .card .notice .notice.error .chip(.chip-success|-warning|-danger) .loading
+ *            .skeleton(.skeleton-title|-chip) .visually-hidden
  *   sync status (FR-012): .sync.sync-{pending|syncing|success|failed}
  *   course tools: .tabs .tab .message-list .message(.user|.assistant|.insufficient) .sources .ai-label
  *   courses: .course-grid .course-tile (.course-tile-head/-link/-body/-actions) .tile-actions-end .tile-icon-button
  *            .tile-menu .tile-menu-list .tile-menu-item .hidden-classes .class-checklist
+ *   materials: .material-list .material-item .material-title .material-open
  *   people: .avatar (.avatar-lg) for a user's initial
  */
 
@@ -535,6 +537,82 @@ button.tab.active:hover {
   color: var(--color-primary);
 }
 
+/* Screen-reader-only text (e.g. the label of a skeleton loading state) */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Skeleton loading placeholders: soft pulsing bars (no motion with reduced motion) */
+.skeleton {
+  display: block;
+  height: 14px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+  animation: ednova-pulse 1.2s ease-in-out infinite;
+}
+
+.skeleton-title {
+  width: 60%;
+  height: 16px;
+}
+
+.skeleton-chip {
+  width: 72px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+}
+
+@keyframes ednova-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* Course materials list (website Materials tab): kind chip, title, Open link */
+.material-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.material-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.material-item .chip {
+  flex: none;
+}
+
+.material-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.material-open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  font-weight: var(--weight-semibold);
+}
+
 /* Chat */
 .message-list {
   list-style: none;
@@ -899,5 +977,11 @@ button.tab.active:hover {
   .course-tile:hover {
     transition: none;
     transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
   }
 }
