@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     # Algorithm 1 addition (user approved): threshold se neeche ho to search-only English query rewrite
     chat_query_rewrite: bool = True
     study_rate_per_minute: int = 5  # API-08 429
+    performance_rate_per_minute: int = 5  # M-08 FR-034 recommendations (Groq) 429
     summary_max_chunks: int = 40  # UC-07 2a: ek document ke summary mein zyada se zyada itne chunks
 
     whisper_api_key: str = ""

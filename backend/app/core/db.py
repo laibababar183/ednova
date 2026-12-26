@@ -58,6 +58,10 @@ def ensure_indexes(db: Database) -> None:
     db.meetings.create_index("link_token", unique=True)
     db.meetings.create_index("host_user_id")
     db.meetings.create_index("participants.user_id")
+    # M-08: assignment status (FR-032) aur performance snapshots (FR-035)
+    db.assignments.create_index([("course_id", ASCENDING), ("coursework_id", ASCENDING)], unique=True)
+    db.assignments.create_index("user_id")
+    db.performance_snapshots.create_index([("user_id", ASCENDING), ("course_id", ASCENDING)], unique=True)
 
 
 def try_ensure_indexes(db: Database) -> None:

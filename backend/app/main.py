@@ -15,6 +15,7 @@ from app.api.routes.courses import router as courses_router
 from app.api.routes.google import router as google_router
 from app.api.routes.health import router as health_router
 from app.api.routes.meetings import router as meetings_router
+from app.api.routes.performance import router as performance_router
 from app.api.routes.settings import router as settings_router
 from app.api.routes.study import router as study_router
 from app.api.routes.sync import router as sync_router
@@ -78,6 +79,7 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     app.include_router(settings_router)
     app.include_router(account_router)
     app.include_router(meetings_router)
+    app.include_router(performance_router)
     return app
 
 
