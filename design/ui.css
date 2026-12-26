@@ -14,6 +14,9 @@
  *            .tile-menu .tile-menu-list .tile-menu-item .hidden-classes .class-checklist
  *   materials: .material-list .material-item .material-title .material-open
  *   people: .avatar (.avatar-lg) for a user's initial
+ *   performance (M-08): .stat-grid .stat-card .stat-label .stat-value .meter .meter-fill .chart .chart-bar
+ *            .chart-figure .chart-line .chart-dot .chart-axis .chart-grid .insight-columns .topic-list .data-table
+ *            .table-scroll
  */
 
 *,
@@ -346,6 +349,11 @@ legend {
   gap: var(--space-2);
   font-weight: var(--weight-regular);
   cursor: pointer;
+}
+
+/* A labelled control in a row (M-08 filters): label text above, left-aligned */
+.row > .field {
+  align-items: flex-start;
 }
 
 .option {
@@ -983,5 +991,152 @@ button.tab.active:hover {
 @media (prefers-reduced-motion: reduce) {
   .skeleton {
     animation: none;
+  }
+}
+
+/* M-08 performance dashboard: stat cards, meters, single-series SVG charts (one token colour each) */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-3);
+}
+
+.stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.stat-label {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.stat-value {
+  margin: 0;
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-bold);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.meter {
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-2);
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+}
+
+.chart-figure {
+  margin: 0;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.chart-bar {
+  fill: var(--color-primary);
+}
+
+.chart-bar:hover,
+.chart-dot:hover {
+  fill: var(--color-primary-hover);
+}
+
+.chart-line {
+  fill: none;
+  stroke: var(--color-primary);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart-dot {
+  fill: var(--color-primary);
+  stroke: var(--color-surface);
+  stroke-width: 2;
+}
+
+.chart-grid {
+  stroke: var(--color-border);
+  stroke-width: 1;
+}
+
+.chart-axis {
+  fill: var(--color-muted);
+  font-size: var(--text-xs);
+  font-family: var(--font-sans);
+}
+
+.insight-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-4);
+}
+
+.topic-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.topic-list li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.data-table th,
+.data-table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.data-table th {
+  color: var(--color-muted);
+  font-weight: var(--weight-semibold);
+}
+
+@media (forced-colors: active) {
+  .meter-fill,
+  .chart-bar,
+  .chart-dot {
+    forced-color-adjust: none;
+    fill: CanvasText;
+    background: CanvasText;
+  }
+
+  .chart-line {
+    stroke: CanvasText;
   }
 }
