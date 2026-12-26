@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import ChatPanel from "@/components/ChatPanel";
+import MaterialsPanel from "@/components/MaterialsPanel";
 import NotesPanel from "@/components/NotesPanel";
 import QuizPanel from "@/components/QuizPanel";
 import { apiRequest } from "@/lib/api";
@@ -14,6 +15,8 @@ const TABS = [
   ["chat", "Chat"],
   ["quiz", "Quiz"],
   ["notes", "Notes & summaries"],
+  // User-approved addition (extension ke Materials tab ke barabar): course ke indexed materials
+  ["materials", "Materials"],
 ];
 
 /**
@@ -237,6 +240,9 @@ export default function CourseWorkspace({
             documents={documents}
             onSignedOut={onSignedOut}
           />
+        )}
+        {tab === "materials" && (
+          <MaterialsPanel courseId={courseId} onSignedOut={onSignedOut} />
         )}
       </div>
     </div>

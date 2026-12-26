@@ -64,6 +64,45 @@ describe("CourseWorkspace (FR-005, UC-04..UC-07)", () => {
     expect(screen.getByRole("tab", { name: "Notes & summaries" })).toBeTruthy();
   });
 
+  it("has a Materials tab next to Chat, Quiz and Notes that lists the indexed materials", async () => {
+    mockFetch(
+      routes({
+        "GET /api/courses/c1/documents": {
+          body: {
+            documents: [
+              {
+                id: "d1",
+                title: "Week5.pdf",
+                source_type: "material",
+                mime_type: "application/pdf",
+                link: "https://drive.google.com/file/d/w5/view",
+              },
+            ],
+          },
+        },
+      }),
+    );
+    render(<CourseWorkspace courseId="c1" onSignedOut={vi.fn()} />);
+    await screen.findByRole("heading", {
+      name: "SE-301 Software Architecture",
+    });
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
+      "Chat",
+      "Quiz",
+      "Notes & summaries",
+      "Materials",
+    ]);
+    const tab = screen.getByRole("tab", { name: "Materials" });
+    expect(tab.getAttribute("aria-selected")).toBe("false");
+    fireEvent.click(tab);
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    expect(tab.className).toBe("tab active");
+    const open = await screen.findByRole("link", {
+      name: "Open Week5.pdf in a new tab",
+    });
+    expect(open.getAttribute("target")).toBe("_blank");
+  });
+
   it("a hidden class still opens from its link, marked Hidden (Hide class addition)", async () => {
     mockFetch(
       routes({

@@ -140,6 +140,10 @@ Decided:
   - Hidden courses are never synced (scheduler and `sync_user_courses` skip them, "Sync now" is 409 `course_hidden`), and their indexed data stays. After unhide they sync in the next scheduler cycle that finds them due.
   - Website: tile ⋮ menu "Hide class"; collapsed "Hidden classes (N)" under the tiles with "Unhide"; Settings "Classes on EDNOVA" checkbox list (labels show "Name, Section X" so same-name classes differ) saved in one request. Pages send `notifyCoursesChanged()` (`web/lib/courseEvents.js`) so the sidebar reloads. A hidden course page still opens from its link, marked Hidden.
   - Extension: hidden courses are not listed; a hidden default course opens the course list and the default is kept.
+- Website Materials tab: an addition the user approved (2026-12-26), not an explicit SRS requirement; it matches the extension's Materials tab. The course page tabs are Chat, Quiz, Notes & summaries, Materials.
+  - `web/components/MaterialsPanel.jsx` reads the existing `GET /api/courses/{id}/documents` (indexed documents only; no new endpoint, no backend change). Each row shows the kind label (`lib/materials.js` `materialKind`, same labels as the extension's `src/materials.js`), the title and "Open" in a new tab with `rel="noopener noreferrer"`.
+  - Link safety: `safeMaterialLink` shows a link only if it is `https:` on `classroom.google.com`, `drive.google.com` or `docs.google.com` (the only hosts in our synced data), with no user/password in the URL; anything else (javascript:, data:, http:, other sites) shows no link.
+  - States: skeleton while loading (`.skeleton` in `ui.css`), "No materials indexed yet." when empty, an error notice with Try again. No search or filter yet.
 - TBD-04 meetings (M-04), decided with the user:
   - Signaling: a FastAPI WebSocket in the same backend (`/ws/meetings/{id}`). It checks the EDNOVA JWT and meeting membership on connect (NFR-05), and host actions (mute, remove, end) are enforced there (BR-06). No third-party signaling service.
   - Topology: mesh peer-to-peer, at most 6 participants per meeting; the 7th gets a clear "meeting is full" error.
