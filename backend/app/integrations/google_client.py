@@ -105,6 +105,9 @@ class GoogleClient(Protocol):
     def list_announcements(self, access_token: str, course_id: str) -> list[dict]:
         """Course ke announcements."""
 
+    def list_my_submissions(self, access_token: str, course_id: str) -> list[dict]:
+        """Course ke saare assignments par signed-in student ki apni submissions (FR-032)."""
+
     def get_drive_file(self, access_token: str, file_id: str) -> dict:
         """Drive file ka metadata (mimeType, modifiedTime, md5Checksum, size)."""
 
@@ -309,6 +312,15 @@ class HttpGoogleClient:
     def list_announcements(self, access_token: str, course_id: str) -> list[dict]:
         """Course ke announcements (M-03 indexing ke liye)."""
         return self._list_all(f"courses/{course_id}/announcements", "announcements", access_token)
+
+    def list_my_submissions(self, access_token: str, course_id: str) -> list[dict]:
+        """FR-032: student ki apni submissions (state, late, assignedGrade); scope coursework.me.readonly (BR-02).
+
+        `courseWorkId=-` saare assignments ek saath deta hai; `userId=me` sirf isi user ka data.
+        """
+        return self._list_all(
+            f"courses/{course_id}/courseWork/-/studentSubmissions", "studentSubmissions", access_token, {"userId": "me"}
+        )
 
     def get_drive_file(self, access_token: str, file_id: str) -> dict:
         """FR-011: file ka version (modifiedTime/md5Checksum) bina download kiye maloom karta hai."""

@@ -41,6 +41,10 @@ class FakeGoogleClient:
         self.drive_meta_errors: dict[str, GoogleError] = {}
         self.download_errors: dict[str, GoogleError] = {}
         self.downloads: list[str] = []
+        # M-08: student ki apni submissions, GCR course ID ke hisaab se; error sirf submissions par
+        self.submissions: dict[str, list[dict]] = {}
+        self.submissions_error: GoogleError | None = None
+        self.submission_calls: list[str] = []
 
     def _next_token(self, prefix: str) -> str:
         """Har baar naya fake token string banata hai."""
@@ -108,6 +112,13 @@ class FakeGoogleClient:
     def list_announcements(self, access_token: str, course_id: str) -> list[dict]:
         """Set kiye hue announcements."""
         return self._content(self.announcements, course_id)
+
+    def list_my_submissions(self, access_token: str, course_id: str) -> list[dict]:
+        """Set ki hui submissions, ya set kiya hua error (jaise 403 jab Google submissions na de)."""
+        self.submission_calls.append(course_id)
+        if self.submissions_error:
+            raise self.submissions_error
+        return self._content(self.submissions, course_id)
 
     def add_drive_file(
         self, file_id: str, name: str, mime_type: str, content: bytes, modified: str = "2026-12-01T10:00:00Z"

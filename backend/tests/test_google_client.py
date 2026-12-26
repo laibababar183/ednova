@@ -128,6 +128,23 @@ def test_course_lists_handle_empty_responses() -> None:
     assert client.list_announcements("at", "c1") == []
 
 
+def test_list_my_submissions_asks_only_for_this_student() -> None:
+    """FR-032: saare assignments (`-`) par sirf `userId=me` ki submissions, saare pages ke saath."""
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if "pageToken" not in request.url.params:
+            return httpx.Response(200, json={"studentSubmissions": [{"id": "s1"}], "nextPageToken": "p2"})
+        return httpx.Response(200, json={"studentSubmissions": [{"id": "s2"}]})
+
+    items = client_with(handler).list_my_submissions("access-1", "c1")
+    assert [s["id"] for s in items] == ["s1", "s2"]
+    assert all(r.url.path == "/v1/courses/c1/courseWork/-/studentSubmissions" for r in requests)
+    assert all(r.url.params["userId"] == "me" for r in requests)
+    assert client_with(lambda r: httpx.Response(200, json={})).list_my_submissions("at", "c1") == []
+
+
 def test_revoke_sends_token_in_body_not_url() -> None:
     """UC-14: revoke mein token URL mein na jaye (logs mein na aaye)."""
     seen: dict = {}

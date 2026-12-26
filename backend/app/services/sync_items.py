@@ -133,15 +133,23 @@ def _attachment_sources(
     return sources
 
 
-def collect_source_items(client: GoogleClient, access_token: str, gcr_course_id: str) -> list[SourceItem]:
+def collect_source_items(
+    client: GoogleClient, access_token: str, gcr_course_id: str, coursework: list[dict] | None = None
+) -> list[SourceItem]:
     """Algorithm 2 step 2: course ke saare authorized items aur attachments (metadata + version).
+
+    `coursework` pehle se mangwaya ho (M-08 assignment status bhi wahi list istemal karta hai) to dobara
+    Google ko call nahi hoti.
 
     Listing ka koi bhi GoogleError upar jata hai (poora course us cycle mein fail); attachment ke
     temporary errors sirf us source par `fetch_error` ban kar aate hain.
     """
     listings = (
         (SOURCE_MATERIAL, client.list_course_materials(access_token, gcr_course_id)),
-        (SOURCE_ASSIGNMENT, client.list_coursework(access_token, gcr_course_id)),
+        (
+            SOURCE_ASSIGNMENT,
+            coursework if coursework is not None else client.list_coursework(access_token, gcr_course_id),
+        ),
         (SOURCE_ANNOUNCEMENT, client.list_announcements(access_token, gcr_course_id)),
     )
     sources: dict[str, SourceItem] = {}

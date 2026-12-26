@@ -34,6 +34,7 @@ from app.models.sync import (
     SETTLED_DOC_STATES,
 )
 from app.services.account_deletion import DeletionContext, DeletionStep, register_data_step
+from app.services.assignment_sync import refresh_assignments
 from app.services.google_tokens import get_valid_access_token
 from app.services.sync_items import PERMANENT_DRIVE_ERRORS, SourceItem, collect_source_items
 
@@ -342,7 +343,10 @@ def sync_course(
     run = _Run(db, settings, google, store, course, access_token, uuid.uuid4().hex, result)
     started = utcnow()
     try:
-        sources = collect_source_items(google, access_token, course["gcr_course_id"])
+        coursework = google.list_coursework(access_token, course["gcr_course_id"])
+        sources = collect_source_items(google, access_token, course["gcr_course_id"], coursework)
+        # FR-032 (M-08): assignment status; is ka masla knowledge-base sync ko fail nahi karta
+        refresh_assignments(db, google, access_token, course, coursework)
         stored = {d["source_key"]: d for d in db.documents.find({"course_id": course_id})}
         for source in sources:
             _process_source(run, source, stored.get(source.source_key))
@@ -477,6 +481,7 @@ def delete_knowledge_base(ctx: DeletionContext) -> None:
             ctx.vector_store.delete_namespace(course_namespace(str(course_id)))
     db.documents.delete_many({"user_id": ctx.user_id})
     db.sync_runs.delete_many({"user_id": ctx.user_id})
+    db.assignments.delete_many({"user_id": ctx.user_id})  # M-08 assignment status (FR-004)
 
 
 register_data_step(DeletionStep("knowledge_base", delete_knowledge_base))
