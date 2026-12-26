@@ -1,4 +1,5 @@
 // M-01 ke mushtarka UI hisse: sources ki list, BR-08 label aur topic/document picker.
+import { safeMaterialLink } from "@/lib/materials";
 
 /** BR-08: AI ke banaye quiz/notes/summary par "supplementary study aid" ka label. */
 export function AiLabel({ text }) {
@@ -12,7 +13,8 @@ export function AiLabel({ text }) {
 
 /**
  * Jawab ke sources (UC-04: answer with source references). Jo source jawab ne cite kiya wo pehle;
- * link ho to naye tab mein khulta hai.
+ * link sirf safe ho (https + Classroom/Drive/Docs host, `safeMaterialLink`) to naye tab mein khulta hai,
+ * warna sirf title dikhta hai.
  */
 export function SourceList({ sources }) {
   if (!sources?.length) return null;
@@ -23,20 +25,23 @@ export function SourceList({ sources }) {
     <details className="sources">
       <summary>Sources ({sources.length})</summary>
       <ol>
-        {ordered.map((source) => (
-          <li key={source.index}>
-            <span className="source-index">[{source.index}]</span>{" "}
-            {source.link ? (
-              <a href={source.link} target="_blank" rel="noopener noreferrer">
-                {source.title}
-              </a>
-            ) : (
-              source.title
-            )}
-            {!source.cited && <span className="muted"> (not cited)</span>}
-            <p className="muted snippet">{source.snippet}</p>
-          </li>
-        ))}
+        {ordered.map((source) => {
+          const href = safeMaterialLink(source.link);
+          return (
+            <li key={source.index}>
+              <span className="source-index">[{source.index}]</span>{" "}
+              {href ? (
+                <a href={href} target="_blank" rel="noopener noreferrer">
+                  {source.title}
+                </a>
+              ) : (
+                source.title
+              )}
+              {!source.cited && <span className="muted"> (not cited)</span>}
+              <p className="muted snippet">{source.snippet}</p>
+            </li>
+          );
+        })}
       </ol>
     </details>
   );

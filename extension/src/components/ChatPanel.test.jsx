@@ -25,7 +25,7 @@ const SOURCE = {
   title: "MPI lecture",
   source_type: "material",
   source_id: "s1",
-  link: "https://classroom.example.com/m1",
+  link: "https://classroom.google.com/c/demo/m/1/details",
   snippet: "MPI is a message passing interface",
   score: 0.5,
   cited: true,
@@ -96,7 +96,9 @@ describe("ChatPanel (FR-027, FR-006, UC-04)", () => {
     ).toBeTruthy();
     expect(screen.getByText("Mpi kia hota")).toBeTruthy();
     const link = screen.getByRole("link", { name: "MPI lecture" });
-    expect(link.getAttribute("href")).toBe("https://classroom.example.com/m1");
+    expect(link.getAttribute("href")).toBe(
+      "https://classroom.google.com/c/demo/m/1/details",
+    );
     expect(link.getAttribute("rel")).toContain("noopener");
     const post = calls.find((c) => c.method === "POST");
     expect(post.path).toBe(`${BASE}/chat`);

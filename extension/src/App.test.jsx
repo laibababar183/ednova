@@ -331,7 +331,7 @@ describe("App popup (FR-027, UC-02 1a, FT-12)", () => {
               title: "MPI_Distributed_Programming.pptx",
               source_type: "material",
               source_id: "m1",
-              link: "https://drive.example.com/m1",
+              link: "https://drive.google.com/file/d/m1/view",
               snippet: "MPI",
               score: 0.51,
               cited: true,
@@ -369,7 +369,7 @@ describe("App popup (FR-027, UC-02 1a, FT-12)", () => {
       screen
         .getByRole("link", { name: "MPI_Distributed_Programming.pptx" })
         .getAttribute("href"),
-    ).toBe("https://drive.example.com/m1");
+    ).toBe("https://drive.google.com/file/d/m1/view");
     const chatCalls = calls.filter((c) => c.path.endsWith("/chat"));
     expect(chatCalls.map((c) => c.path)).toEqual(["/api/courses/c2/chat"]);
     expect(chatCalls[0].headers.Authorization).toBe("Bearer ednova-jwt");

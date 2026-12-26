@@ -16,7 +16,7 @@ const SOURCE = {
   title: "Lecture 3 MVC",
   source_type: "material",
   source_id: "s1",
-  link: "https://classroom.example.com/m1",
+  link: "https://classroom.google.com/c/demo/m/1/details",
   snippet: "MVC separates concerns",
   score: 0.61,
   cited: true,
@@ -66,7 +66,9 @@ describe("ChatPanel (FR-006, FR-007, UC-04)", () => {
     expect(await screen.findByText("MVC separates concerns [1].")).toBeTruthy();
     expect(screen.getByText("What does MVC separate?")).toBeTruthy();
     const link = screen.getByRole("link", { name: "Lecture 3 MVC" });
-    expect(link.getAttribute("href")).toBe("https://classroom.example.com/m1");
+    expect(link.getAttribute("href")).toBe(
+      "https://classroom.google.com/c/demo/m/1/details",
+    );
     expect(link.getAttribute("rel")).toContain("noopener");
     const post = calls.find((c) => c.method === "POST");
     expect(post.body).toEqual({ question: "What does MVC separate?" });
