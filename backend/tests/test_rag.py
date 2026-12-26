@@ -116,3 +116,60 @@ def test_clean_search_query(raw: str, query: str | None) -> None:
 def test_search_query_is_length_capped() -> None:
     """Lamba rewrite had tak kat jata hai."""
     assert len(rag.clean_search_query("word " * 200)) == rag.MAX_SEARCH_QUERY_CHARS
+
+
+# ---------------------------------------------------------------- plain-text answers (user preference)
+
+
+def test_prompt_asks_for_plain_sentences_without_markdown() -> None:
+    """User ki pasand: jawab saade jumlon mein, Markdown ke #, *, --- ya tables ke baghair."""
+    system, _ = rag.answer_prompt("Course", "Q?", [], [])
+    assert "plain, natural sentences in short paragraphs" in system
+    assert "Do not use Markdown" in system
+    assert "bullet points" not in system
+
+
+def test_plain_answer_removes_markdown_symbols() -> None:
+    """Headings, bold/italic, --- lines, table aur backticks hat jate hain; citations rehte hain."""
+    raw = (
+        "## MPI Bcast\n"
+        "**MPI_Bcast** root ka data *sab* processes ko bhejta hai [1].\n"
+        "\n"
+        "---\n"
+        "- Pehla point\n"
+        "* Doosra point\n"
+        "  + Andar wala point\n"
+        "1. Step one\n"
+        "| Function | Kaam |\n"
+        "|:---|---:|\n"
+        "| MPI_Reduce | jama karta hai [2] |\n"
+        "Inline `MPI_SUM` aur __zaroori__ baat.\n\n\n\nAakhri line."
+    )
+    assert rag.plain_answer(raw) == (
+        "MPI Bcast\n"
+        "MPI_Bcast root ka data sab processes ko bhejta hai [1].\n"
+        "\n"
+        "• Pehla point\n"
+        "• Doosra point\n"
+        "  • Andar wala point\n"
+        "1. Step one\n"
+        "Function, Kaam\n"
+        "MPI_Reduce, jama karta hai [2]\n"
+        "Inline MPI_SUM aur zaroori baat.\n\nAakhri line."
+    )
+    for symbol in ("#", "**", "---", "`", "|"):
+        assert symbol not in rag.plain_answer(raw)
+
+
+def test_plain_answer_keeps_code_and_math_intact() -> None:
+    """Code block ke andar kuch nahi badalta (sirf ``` lines hat'ti hain); a*b jaisa hisaab bhi sahi rehta hai."""
+    raw = "Example:\n```c\n#include <mpi.h>\nint *p = **argv;\n- not a bullet\n```\nSpeedup = a*b / c*d [1]."
+    assert rag.plain_answer(raw) == (
+        "Example:\n#include <mpi.h>\nint *p = **argv;\n- not a bullet\nSpeedup = a*b / c*d [1]."
+    )
+
+
+@pytest.mark.parametrize("text", ["", "Simple jawab [1].", "Line one\nLine two"])
+def test_plain_answer_leaves_plain_text_alone(text: str) -> None:
+    """Pehle se saada text waisa hi rehta hai."""
+    assert rag.plain_answer(text) == text

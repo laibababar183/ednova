@@ -335,6 +335,33 @@ def test_rate_limit_is_per_user(db: Database) -> None:
     assert ask(client, bob["headers"], b_course, "threads").status_code == 200
 
 
+def test_answer_comes_back_as_plain_text(
+    app_client: TestClient, db: Database, fake_llm: FakeLLM, student: dict
+) -> None:
+    """User ki pasand: model Markdown likhe tab bhi jawab (aur saved message) saade text mein; citation rehta hai."""
+    fake_llm.replies = ["## MVC\n**MVC** separates *three* parts [1].\n\n---\n- Model\n- View"]
+    body = ask(app_client, student["headers"], student["course_id"], "What does the MVC pattern separate?").json()
+    assert body["answer"] == "MVC\nMVC separates three parts [1].\n\n• Model\n• View"
+    assert body["sources"][0]["cited"] is True
+    saved = db.chat_messages.find_one({"_id": ObjectId(body["answer_message_id"])})
+    assert saved["content"] == body["answer"]
+
+
+def test_history_shows_old_markdown_answers_as_plain_text(
+    app_client: TestClient, db: Database, fake_llm: FakeLLM, student: dict
+) -> None:
+    """Is rule se pehle save hue jawab bhi history mein saade dikhte hain; user ka sawal nahi badalta."""
+    fake_llm.replies = ["Plain [1]."]
+    body = ask(app_client, student["headers"], student["course_id"], "What does the MVC pattern separate? **x**").json()
+    db.chat_messages.update_one(
+        {"_id": ObjectId(body["answer_message_id"])}, {"$set": {"content": "### Old\n**Bold** answer [1]."}}
+    )
+    messages = history(app_client, student["headers"], student["course_id"], session_id=body["session_id"]).json()[
+        "messages"
+    ]
+    assert [m["content"] for m in messages] == ["What does the MVC pattern separate? **x**", "Old\nBold answer [1]."]
+
+
 # ---------------------------------------------------------------- history (API-07, FR-007)
 
 

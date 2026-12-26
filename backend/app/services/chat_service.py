@@ -192,7 +192,8 @@ def ask_question(
         turns = [ChatTurn(m["role"], m["content"]) for m in history]
         system, prompt_turns = rag.answer_prompt(course.get("name", "this course"), text, groups, turns)
         try:
-            answer = llm.complete(system, prompt_turns)
+            # User ki pasand: jawab saade text mein (Markdown ke #, *, --- nahi)
+            answer = rag.plain_answer(llm.complete(system, prompt_turns))
         except LLMError as exc:
             # UC-04 exception: AI timeout/failure -> error with retry; turn save nahi hota
             raise AppError(502, "ai_unavailable", "The AI assistant is not responding. Please try again.") from exc
@@ -265,12 +266,13 @@ def _search_with_rewrite(
 
 
 def _message_out(doc: dict) -> ChatMessageOut:
-    """MongoDB message ko response model banata hai."""
+    """MongoDB message ko response model banata hai; assistant ka jawab saade text mein."""
     return ChatMessageOut(
         id=str(doc["_id"]),
         session_id=str(doc["session_id"]),
         role=doc["role"],
-        content=doc["content"],
+        # Purane jawab (saada-text rule se pehle save hue) bhi dikhate waqt saaf hote hain
+        content=rag.plain_answer(doc["content"]) if doc["role"] == "assistant" else doc["content"],
         status=doc.get("status"),
         sources=[SourceRef(**s) for s in doc.get("sources") or []],
         created_at=doc["created_at"],

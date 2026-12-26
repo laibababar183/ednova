@@ -54,7 +54,56 @@ Rules:
 - Reply in the same language and script as the latest question. If it is Roman Urdu (Urdu written in
   English letters), reply in Roman Urdu using English letters only. Never use Devanagari (Hindi) script.
   Keep technical terms in English.
-- Be clear and concise; use short paragraphs or bullet points."""
+- Write like a helpful teacher talking to a student: plain, natural sentences in short paragraphs.
+  Do not use Markdown: no headings (#), no bold or italics (* or **), no lines starting with - or *,
+  no horizontal lines (---) and no tables. If steps are really needed, write them as 1. 2. 3."""
+
+
+_FENCE = re.compile(r"^\s*(```|~~~)")
+_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
+_RULE = re.compile(r"^\s*([-*_])(?:\s*\1){2,}\s*$")
+_BULLET = re.compile(r"^(\s*)[-*+]\s+")
+_TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$")
+_STRONG = re.compile(r"(\*\*\*|\*\*|__)(?=\S)(.+?)(?<=\S)\1")
+_EMPHASIS = re.compile(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])")
+_INLINE_CODE = re.compile(r"`([^`\n]+)`")
+_EXTRA_BLANK_LINES = re.compile(r"\n{3,}")
+
+
+def plain_answer(text: str) -> str:
+    """Chat jawab ko saada text banata hai (user ki pasand: "robot style" Markdown nahi).
+
+    Headings ke #, bold/italic ke * aur **, --- lines, table ki separator lines aur `backticks` hatata hai;
+    line ke shuru ke - / * / + ko "• " banata hai; table ki row ko comma wale text mein. Code blocks ke andar
+    kuch nahi badalta (sirf ``` lines hat'ti hain), takay `#include` ya `int *p` jaisa code sahi rahe.
+    Citations [1] waise hi rehte hain.
+    """
+    lines: list[str] = []
+    in_code = False
+    for line in (text or "").splitlines():
+        if _FENCE.match(line):
+            in_code = not in_code
+            continue
+        if in_code:
+            lines.append(line)
+            continue
+        if _TABLE_SEPARATOR.match(line) and "|" in line:
+            continue
+        if _RULE.match(line):
+            lines.append("")
+            continue
+        heading = _HEADING.match(line)
+        if heading:
+            line = heading.group(1)
+        line = _BULLET.sub(r"\1• ", line)
+        stripped = line.strip()
+        if stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 1:
+            line = ", ".join(cell.strip() for cell in stripped.strip("|").split("|") if cell.strip())
+        line = _STRONG.sub(r"\2", line)
+        line = _EMPHASIS.sub(r"\1", line)
+        line = _INLINE_CODE.sub(r"\1", line)
+        lines.append(line.rstrip())
+    return _EXTRA_BLANK_LINES.sub("\n\n", "\n".join(lines)).strip()
 
 
 @dataclass
