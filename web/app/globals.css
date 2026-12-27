@@ -750,7 +750,7 @@ main.page > .stack {
 }
 
 /*
- * M-04 meeting room (Google Meet style). Always dark via .theme-dark (design tokens), full viewport,
+ * M-04 meeting room (Google Meet style). Follows the website theme (light by default, dark from Settings), full viewport,
  * no site header (route is outside the (site) group). Only tokens; no raw colors.
  */
 .meeting-room {
@@ -942,14 +942,14 @@ button.meet-share-tile {
   padding: 0;
   border: 3px solid var(--color-border);
   background: var(--color-navy);
-  color: var(--color-text);
+  color: var(--color-on-navy);
   cursor: pointer;
 }
 
 button.meet-share-tile:hover:not(:disabled) {
   border-color: var(--color-primary);
   background: var(--color-navy);
-  color: var(--color-text);
+  color: var(--color-on-navy);
 }
 
 .meet-share-card {

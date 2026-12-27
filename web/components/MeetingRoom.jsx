@@ -175,8 +175,8 @@ function CenterCard({ children }) {
 
 /**
  * Meeting room (M-04): link check (FR-014), lobby, join with camera/mic or listen-only (UC-10 3a),
- * Google Meet jaisa dark stage (adaptive grid, presenter stage), bottom bar controls (FR-015), side panel
- * mein participants aur chat (FR-016), info popover mein share link (FR-013). Hamesha dark (.theme-dark),
+ * Google Meet jaisa stage (adaptive grid, presenter stage), bottom bar controls (FR-015), side panel
+ * mein participants aur chat (FR-016), info popover mein share link (FR-013). Website ka chuna hua theme (default light, Settings se dark),
  * site header ke baghair. Share ke waqt bara stage (presenter ko bhi) aur right mein tiles ka column.
  * Kai log ek saath share kar sakte hain: stage par sab se nayi share, baqi shares column mein chhoti tiles
  * (click se sirf apni screen par swap); share karne walon ke camera tiles bhi column mein rehte hain.
@@ -467,7 +467,7 @@ export default function MeetingRoom({ link, onSignedOut, deps }) {
   };
 
   return (
-    <div className="meeting-room theme-dark" onKeyDown={onKeyDown}>
+    <div className="meeting-room" onKeyDown={onKeyDown}>
       {renderPhase()}
     </div>
   );

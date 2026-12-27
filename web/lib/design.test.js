@@ -31,10 +31,6 @@ describe("design system (NFR-12, SRS 4.5)", () => {
     expect(system).toEqual(dark);
   });
 
-  it("the always-dark meeting room theme uses exactly the dark colors (M-04)", () => {
-    expect(readVars(css, ".theme-dark")).toEqual(dark);
-  });
-
   it.each([
     ["light", light],
     ["dark", { ...light, ...dark }],

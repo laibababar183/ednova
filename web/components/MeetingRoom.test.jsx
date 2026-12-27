@@ -224,12 +224,13 @@ async function peerMedia(socket, peerId, media) {
 }
 
 describe("MeetingRoom in the meeting (FR-015, FR-016)", () => {
-  it("is a full-screen dark room without the site header (M-04 UI)", async () => {
+  it("is a full-screen room without the site header that follows the website theme (M-04 UI)", async () => {
     mockFetch(routes());
     renderRoom();
     await screen.findByRole("button", { name: "Join meeting" });
     const roomEl = document.querySelector(".meeting-room");
-    expect(roomEl.classList.contains("theme-dark")).toBe(true);
+    // Default light; Settings mein dark chunein to <html data-theme> se room bhi dark (koi alag zabardasti theme nahi)
+    expect(roomEl.classList.contains("theme-dark")).toBe(false);
     expect(screen.queryByRole("link", { name: "EDNOVA home" })).toBeNull();
   });
 
