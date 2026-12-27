@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Icon from "@/components/meeting/Icon";
+import Icon from "@/components/Icon";
 import { apiRequest } from "@/lib/api";
 import { materialKind, safeMaterialLink } from "@/lib/materials";
 

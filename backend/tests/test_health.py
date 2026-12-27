@@ -18,7 +18,6 @@ def test_health_ok_without_any_keys(client: TestClient) -> None:
         "pinecone": False,
         "groq": False,
         "whisper": False,
-        "turn": False,
     }
 
 

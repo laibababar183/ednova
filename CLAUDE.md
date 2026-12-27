@@ -6,6 +6,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 EDNOVA is an FYP (Air University). It is an AI academic companion for Google Classroom, made of a website and a Chrome extension. The spec is `EDNOVA_SRS_SDS.pdf` (v1.1) and it is the source of truth. Use `/srs` to look up the exact FR/BR/NFR/API/UC text before implementing or changing a feature. 
 The project is being built from scratch. The "implemented UI" screenshots in SRS Section 5.4 are dummy mockups; there is no existing code to find.
 
+## This branch (`project`)
+This branch is `main` without the meetings module (M-04, FR-013 to FR-017), removed at the user's request on 2026-12-28. `main` keeps the full project.
+- There is no meeting code here: no `/api/meetings` or `/ws/meetings`, no `/meetings/{link}` page, no `MEETING_*` / `STUN_*` / `TURN_*` settings. The M-04 notes below (TBD-04, the M-04 checklist, the meeting room design and the build order) describe `main` only.
+- Don't add meeting code to this branch, and don't merge this branch into `main`: that would delete the meetings module there.
+- M-05 (notetaker), FR-028 and FR-029 depend on meetings, so they can't be built here.
+- Shared website helpers moved out of the meeting folder: `web/components/Icon.jsx` and `web/lib/initial.js`.
+
 ## Communication
 - Talk to the user in Roman Urdu. Identifiers and commit messages stay in English.
 

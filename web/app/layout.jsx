@@ -10,8 +10,7 @@ export const metadata = {
 };
 
 /**
- * Root layout: font, design system aur theme (default light; Settings se dark/system). Site ka app bar `(site)/layout.jsx` mein hai, takay meeting room
- * (`/meetings/[link]`) poori screen ka stage ho aur us mein header na aaye (M-04); theme wahi jo website ka.
+ * Root layout: font, design system aur theme (default light; Settings se dark/system). Site ka app bar `(site)/layout.jsx` mein hai.
  */
 export default function RootLayout({ children }) {
   return (

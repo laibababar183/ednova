@@ -1,1 +1,1 @@
-"""One router module per feature area (auth, courses, chat, meetings, ...)."""
+"""One router module per feature area (auth, courses, chat, study, ...)."""

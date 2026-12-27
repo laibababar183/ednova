@@ -2,11 +2,11 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import Icon from "@/components/meeting/Icon";
-import { initialOf } from "@/components/meeting/layout";
+import Icon from "@/components/Icon";
 import { apiRequest } from "@/lib/api";
 import { COURSES_CHANGED } from "@/lib/courseEvents";
 import { clearToken, getToken } from "@/lib/auth";
+import { initialOf } from "@/lib/initial";
 
 // Sidebar sirf in pages par (signed-in app). Login, register, home aur extension connect par sirf top bar.
 const APP_PATHS = ["/dashboard", "/courses", "/performance", "/settings"];
