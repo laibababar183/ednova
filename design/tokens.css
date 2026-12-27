@@ -1,5 +1,5 @@
 /*
- * EDNOVA design tokens: "Dark navy + teal" (user-approved direction; no Figma yet, SRS 3.6).
+ * EDNOVA design tokens: light lavender + deep navy like the SRS 5.4 screenshots; dark theme stays navy + teal.
  * Single source of truth for the website and the extension. Edit ONLY this file, then run
  * `npm run tokens` in web/ or extension/ to copy it (tests fail if a copy drifts).
  * Material Design 3 inspired (SRS 4.5). Text pairs meet WCAG AA 4.5:1 and input borders and
@@ -8,9 +8,9 @@
  * when no data-theme is set (data-theme="light" forces light).
  */
 :root {
-  /* Fonts: Inter is bundled with the app (@fontsource-variable/inter); no remote fonts */
+  /* Fonts are bundled (@fontsource-variable/*), never remote: Plus Jakarta Sans */
   --font-sans:
-    "Inter Variable", Inter, "Segoe UI", Roboto, system-ui, -apple-system,
+    "Plus Jakarta Sans Variable", "Inter Variable", Inter, "Segoe UI", Roboto, system-ui, -apple-system,
     sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
 
@@ -38,8 +38,8 @@
 
   /* Radius */
   --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
   --radius-xl: 18px;
   --radius-pill: 999px;
 
@@ -52,37 +52,44 @@
   --easing: cubic-bezier(0.2, 0, 0, 1);
 
   /* Colors: light */
-  --color-bg: #f4f7fa;
+  --color-bg: #f6f5ff;
   --color-surface: #ffffff;
-  --color-surface-2: #eaf0f5;
-  --color-text: #0f1b2d;
-  --color-muted: #4d5b6e;
-  --color-border: #cdd6e1;
-  --color-border-strong: #7a889b;
-  --color-navy: #0f1f3d;
+  --color-surface-2: #eeedfb;
+  --color-text: #17173a;
+  --color-muted: #5c5e78;
+  --color-border: #e3e2f3;
+  --color-border-strong: #7c7e99;
+  --color-navy: #0b0a66;
   --color-on-navy: #ffffff;
-  --color-on-navy-muted: #b8c4d9;
+  --color-on-navy-muted: #c3c5ea;
   --color-accent-on-navy: #5eead4;
-  --color-primary: #0f766e;
-  --color-primary-hover: #0b5f58;
+  --color-primary: #0b0a66;
+  --color-primary-hover: #23219a;
   --color-on-primary: #ffffff;
-  --color-primary-soft: #ddf3ef;
-  --color-on-primary-soft: #0b4f49;
-  --color-success: #0f766e;
-  --color-success-soft: #ddf3ef;
+  --color-primary-soft: #e9e8ff;
+  --color-on-primary-soft: #0b0a66;
+  --color-success: #17693a;
+  --color-success-soft: #dcf5e4;
   --color-warning: #b54708;
   --color-warning-soft: #fef3e2;
-  --color-danger: #b42318;
+  --color-danger: #c4231a;
   --color-danger-soft: #feeceb;
   --color-info: #2e5aac;
-  --color-focus: #0f766e;
-  --color-bubble-user: #0f1f3d;
+  --color-focus: #4340d6;
+  --color-bubble-user: #0b0a66;
   --color-on-bubble-user: #ffffff;
-  --color-skeleton: #e1e8ef;
+  --color-skeleton: #e6e5f6;
+  /* Headings and the soft course-initial squares (SRS 5.4 screenshots) */
+  --color-heading: #0b0a66;
+  --color-tile-1: #e6ebff;
+  --color-tile-2: #e2f4ec;
+  --color-tile-3: #fff0dc;
+  --color-tile-4: #f2e6fd;
+  --color-tile-5: #dff2fc;
 
   /* Shadows */
-  --shadow-sm: 0 1px 2px rgb(15 27 45 / 8%), 0 1px 3px rgb(15 27 45 / 6%);
-  --shadow-md: 0 4px 12px rgb(15 27 45 / 10%), 0 2px 4px rgb(15 27 45 / 6%);
+  --shadow-sm: 0 1px 2px rgb(11 10 102 / 5%), 0 2px 6px rgb(11 10 102 / 4%);
+  --shadow-md: 0 4px 12px rgb(11 10 102 / 10%), 0 2px 4px rgb(11 10 102 / 5%);
 
   color-scheme: light;
 }
@@ -116,6 +123,12 @@
   --color-bubble-user: #1d4f5a;
   --color-on-bubble-user: #ffffff;
   --color-skeleton: #1f2c47;
+  --color-heading: #e6ecf5;
+  --color-tile-1: #1d2b52;
+  --color-tile-2: #143a36;
+  --color-tile-3: #3d2d18;
+  --color-tile-4: #33234f;
+  --color-tile-5: #15364d;
   --shadow-sm: none;
   --shadow-md: 0 4px 16px rgb(0 0 0 / 35%);
   color-scheme: dark;
@@ -150,6 +163,12 @@
   --color-bubble-user: #1d4f5a;
   --color-on-bubble-user: #ffffff;
   --color-skeleton: #1f2c47;
+  --color-heading: #e6ecf5;
+  --color-tile-1: #1d2b52;
+  --color-tile-2: #143a36;
+  --color-tile-3: #3d2d18;
+  --color-tile-4: #33234f;
+  --color-tile-5: #15364d;
   --shadow-sm: none;
   --shadow-md: 0 4px 16px rgb(0 0 0 / 35%);
   color-scheme: dark;
@@ -184,6 +203,12 @@
     --color-bubble-user: #1d4f5a;
     --color-on-bubble-user: #ffffff;
     --color-skeleton: #1f2c47;
+    --color-heading: #e6ecf5;
+    --color-tile-1: #1d2b52;
+    --color-tile-2: #143a36;
+    --color-tile-3: #3d2d18;
+    --color-tile-4: #33234f;
+    --color-tile-5: #15364d;
     --shadow-sm: none;
     --shadow-md: 0 4px 16px rgb(0 0 0 / 35%);
     color-scheme: dark;

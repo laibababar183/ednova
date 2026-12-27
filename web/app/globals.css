@@ -5,13 +5,13 @@
  */
 
 /*
- * App shell (design system pattern): navy top bar like the extension header, left sidebar on signed-in pages,
+ * App shell (design system pattern): white top bar (SRS 5.4 screenshots), left sidebar on signed-in pages,
  * content on the right. Desktop: the hamburger shrinks the sidebar to icons. Below 768px the sidebar is an
  * overlay drawer with a scrim (AppShell.jsx handles Escape and focus).
  */
 .app-shell {
-  --appbar-height: 56px;
-  --sidebar-width: 272px;
+  --appbar-height: 64px;
+  --sidebar-width: 256px;
   --sidebar-collapsed: 72px;
   min-height: 100vh;
 }
@@ -41,8 +41,8 @@
   gap: var(--space-2);
   height: var(--appbar-height);
   padding: 0 var(--space-4);
-  background: var(--color-navy);
-  color: var(--color-on-navy);
+  background: var(--color-surface);
+  color: var(--color-heading);
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -57,34 +57,27 @@ button.app-icon-button {
   border: none;
   border-radius: var(--radius-pill);
   background: transparent;
-  color: var(--color-on-navy);
+  color: var(--color-heading);
 }
 
 button.app-icon-button:hover:not(:disabled) {
-  /* same hover as the extension header buttons (white wash on navy) */
-  background: rgb(255 255 255 / 12%);
-  color: var(--color-accent-on-navy);
-}
-
-.app-icon-button:focus-visible,
-.app-brand:focus-visible,
-.app-avatar:focus-visible {
-  outline-color: var(--color-accent-on-navy);
+  background: var(--color-primary-soft);
+  color: var(--color-on-primary-soft);
 }
 
 .app-brand {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  color: var(--color-on-navy);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-bold);
-  letter-spacing: 0.06em;
+  color: var(--color-heading);
+  font-size: var(--text-xl);
+  font-weight: 800;
+  letter-spacing: 0;
   text-decoration: none;
 }
 
 .app-brand:hover {
-  color: var(--color-accent-on-navy);
+  color: var(--color-primary-hover);
 }
 
 .app-logo {
@@ -93,8 +86,8 @@ button.app-icon-button:hover:not(:disabled) {
   width: 28px;
   height: 28px;
   border-radius: var(--radius-md);
-  background: var(--color-accent-on-navy);
-  color: var(--color-navy);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
   font-size: var(--text-md);
   letter-spacing: 0;
 }
@@ -201,6 +194,18 @@ button.app-menu-item:hover:not(:disabled) {
   border-right: 1px solid var(--color-border);
 }
 
+.side-brand {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-2) var(--space-3) var(--space-4);
+  font-size: var(--text-xs);
+}
+
+.side-brand strong {
+  color: var(--color-heading);
+  font-size: var(--text-md);
+}
+
 .app-sidebar ul {
   display: flex;
   flex-direction: column;
@@ -230,7 +235,7 @@ button.side-link {
   min-height: 44px;
   padding: var(--space-2) var(--space-3);
   border: none;
-  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-text);
   font-weight: var(--weight-medium);
@@ -318,6 +323,7 @@ button.side-link:hover:not(:disabled) {
   margin-left: var(--sidebar-collapsed);
 }
 
+.collapsed .side-brand,
 .collapsed .side-label,
 .collapsed .side-heading,
 .collapsed .side-empty {
@@ -327,7 +333,7 @@ button.side-link:hover:not(:disabled) {
 .collapsed .side-link {
   justify-content: center;
   padding: var(--space-2) 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
 }
 
 /* Small screens: the sidebar is an overlay drawer */
@@ -359,6 +365,7 @@ button.side-link:hover:not(:disabled) {
     display: revert;
   }
 
+  .collapsed .side-brand,
   .collapsed .side-label {
     display: flex;
   }
@@ -366,7 +373,7 @@ button.side-link:hover:not(:disabled) {
   .collapsed .side-link {
     justify-content: flex-start;
     padding: var(--space-2) var(--space-3);
-    border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+    border-radius: var(--radius-md);
   }
 
   .app-scrim {
@@ -391,14 +398,13 @@ main.page {
   padding: var(--space-6) var(--space-5) var(--space-7);
 }
 
-/* Sign in, register, landing, Google result, extension connect: one centered card */
+/* Sign in, register, Google result, extension connect: one centered card */
 main.narrow {
   max-width: 440px;
   margin: var(--space-7) auto;
   padding: var(--space-6);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-top: 4px solid var(--color-primary);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md);
 }
@@ -434,10 +440,153 @@ main.narrow .row .button {
   color: var(--color-danger);
 }
 
+/* Landing page (SRS Figure 5.1 look): text and start card on the left, feature cards on the right */
+.landing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-7);
+  max-width: 1160px;
+  min-height: calc(100vh - 64px);
+  margin: 0 auto;
+  padding: var(--space-7) var(--space-5);
+}
+
+.landing-text {
+  gap: var(--space-4);
+}
+
+.landing-badge {
+  width: fit-content;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  color: var(--color-on-primary-soft);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.landing h1 {
+  font-size: clamp(36px, 4.6vw, 58px);
+  font-weight: 800;
+  line-height: 1.04;
+}
+
+.landing-lead {
+  max-width: 480px;
+  color: var(--color-muted);
+  font-size: var(--text-lg);
+  line-height: 1.65;
+}
+
+.landing-start {
+  max-width: 470px;
+  padding: var(--space-5);
+  box-shadow: var(--shadow-md);
+}
+
+.landing-start .button {
+  flex: 1;
+  min-height: 46px;
+}
+
+.landing-start [role="status"] {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.landing-art {
+  position: relative;
+  min-height: 420px;
+}
+
+.landing-picture {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 68%;
+  height: 260px;
+  border-radius: var(--radius-lg);
+  background: var(--color-navy);
+  color: var(--color-accent-on-navy);
+  box-shadow: var(--shadow-md);
+}
+
+.landing-feature {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 226px;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.landing-feature svg {
+  margin-bottom: var(--space-1);
+  color: var(--color-heading);
+}
+
+.landing-feature h2 {
+  font-size: var(--text-lg);
+}
+
+.landing-feature:nth-of-type(1) {
+  top: 26px;
+  left: 0;
+}
+
+.landing-feature:nth-of-type(2) {
+  top: 178px;
+  left: 0;
+  border-color: var(--color-border-strong);
+  background: var(--color-navy);
+  color: var(--color-on-navy-muted);
+}
+
+.landing-feature:nth-of-type(2) h2,
+.landing-feature:nth-of-type(2) svg {
+  color: var(--color-on-navy);
+}
+
+.landing-feature:nth-of-type(3) {
+  top: 284px;
+  right: 0;
+}
+
+@media (max-width: 900px) {
+  .landing {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-6);
+    padding: var(--space-6) var(--space-4);
+  }
+
+  .landing-art {
+    display: grid;
+    gap: var(--space-3);
+    min-height: 0;
+  }
+
+  .landing-picture {
+    display: none;
+  }
+
+  .landing .landing-feature {
+    position: static;
+    width: auto;
+  }
+}
+
 /* Page header (dashboard, settings) */
 .page-header {
-  padding-bottom: var(--space-4);
-  border-bottom: 1px solid var(--color-border);
+  padding-bottom: var(--space-2);
 }
 
 .page-header p {
@@ -452,7 +601,7 @@ main.page > .stack {
   gap: var(--space-5);
 }
 
-/* Course page banner: card with the teal band, like a course tile */
+/* Course page banner: white card */
 .course-banner {
   display: flex;
   flex-wrap: wrap;
@@ -462,7 +611,6 @@ main.page > .stack {
   padding: var(--space-5);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-top: 6px solid var(--color-primary);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
 }
@@ -500,9 +648,20 @@ main.page > .stack {
 }
 
 /* Settings */
-.danger-zone {
-  border-color: var(--color-danger);
-  border-top: 4px solid var(--color-danger);
+.settings-page {
+  max-width: 680px;
+}
+
+.settings-page .card {
+  padding: var(--space-5);
+}
+
+.overline {
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 /* Course workspace */
@@ -579,10 +738,6 @@ main.page > .stack {
 
 .note h4 {
   font-size: var(--text-lg);
-}
-
-.study-form {
-  border-top: 4px solid var(--color-primary);
 }
 
 .quiz-questions > li > p:first-child {

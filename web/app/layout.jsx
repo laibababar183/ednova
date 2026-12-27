@@ -1,4 +1,4 @@
-import "@fontsource-variable/inter";
+import "@fontsource-variable/plus-jakarta-sans";
 import "./design/tokens.css";
 import "./design/ui.css";
 import "./globals.css";
@@ -10,13 +10,13 @@ export const metadata = {
 };
 
 /**
- * Root layout: font, design system aur theme (default dark; Settings se light/system). Site ka app bar `(site)/layout.jsx` mein hai, takay meeting room
+ * Root layout: font, design system aur theme (default light; Settings se dark/system). Site ka app bar `(site)/layout.jsx` mein hai, takay meeting room
  * (`/meetings/[link]`) poori screen ka dark stage ho aur us mein header na aaye (M-04).
  */
 export default function RootLayout({ children }) {
   return (
-    // Default dark (extension jaisa); saved pasand head ka script paint se pehle lagata hai
-    <html lang="en" data-theme="dark" suppressHydrationWarning>
+    // Default light; saved pasand head ka script paint se pehle lagata hai
+    <html lang="en" data-theme="light" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>

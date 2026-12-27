@@ -172,8 +172,8 @@ describe("SettingsPanel (FR-025, FR-004)", () => {
   });
 });
 
-describe("SettingsPanel theme (website default dark)", () => {
-  it("starts on Dark, switches to Light and Same as my device, and only saves in this browser", async () => {
+describe("SettingsPanel theme (website default light)", () => {
+  it("starts on Light, switches to Dark and Same as my device, and only saves in this browser", async () => {
     window.localStorage.removeItem("ednova_theme");
     document.documentElement.setAttribute("data-theme", "dark");
     const { calls } = mockFetch({
@@ -182,10 +182,10 @@ describe("SettingsPanel theme (website default dark)", () => {
     });
     await renderLoaded();
     const select = screen.getByLabelText("Theme");
-    expect(select.value).toBe("dark");
-    fireEvent.change(select, { target: { value: "light" } });
-    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
-    expect(window.localStorage.getItem("ednova_theme")).toBe("light");
+    expect(select.value).toBe("light");
+    fireEvent.change(select, { target: { value: "dark" } });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(window.localStorage.getItem("ednova_theme")).toBe("dark");
     fireEvent.change(select, { target: { value: "system" } });
     expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
     expect(screen.getByLabelText("Theme").value).toBe("system");

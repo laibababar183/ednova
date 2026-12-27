@@ -4,8 +4,8 @@
 export const PREFS_KEY = "ednova_prefs";
 export const THEMES = ["system", "light", "dark"];
 export const DEFAULT_PREFS = {
-  // Default dark, website jaisa (user ka faisla); jinhon ne khud theme chuni un ki setting wahi rehti hai
-  theme: "dark",
+  // Default light, website jaisa (user ka faisla); jinhon ne khud theme chuni un ki setting wahi rehti hai
+  theme: "light",
   // M-05 mein "meeting notes ready" notification isi par chalegi; permission tab hi maangi jayegi
   notifyMeetingNotes: true,
   defaultCourse: null, // { userId, courseId }

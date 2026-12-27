@@ -230,8 +230,8 @@ export default function Dashboard({
     <div className="stack">
       {/* Settings aur Sign out ab app shell (sidebar, avatar menu) mein hain */}
       <header className="page-header">
-        <h1>Welcome, {state.user.name}</h1>
-        <p className="muted">Your Google Classroom courses and study tools.</p>
+        <h1>Welcome back, {state.user.name}</h1>
+        <p className="muted">Your Google Classroom courses, kept up to date.</p>
       </header>
 
       <section className="card stack" aria-labelledby="google-heading">

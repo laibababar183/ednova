@@ -48,8 +48,10 @@ describe("design system (NFR-12, SRS 4.5)", () => {
     expect(failures).toEqual([]);
   });
 
-  it("uses the bundled Inter font with system fallbacks, never remote fonts", () => {
-    expect(light["font-sans"]).toMatch(/^"Inter Variable", Inter,/);
+  it("uses the bundled fonts with system fallbacks, never remote fonts", () => {
+    expect(light["font-sans"]).toMatch(
+      /^"Plus Jakarta Sans Variable", "Inter Variable", Inter,/,
+    );
     expect(css + readDesignFile("ui.css")).not.toMatch(
       /fonts\.googleapis|@import url|https?:\/\//,
     );

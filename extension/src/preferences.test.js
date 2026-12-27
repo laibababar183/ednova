@@ -21,7 +21,7 @@ describe("preferences (FR-030)", () => {
   it("starts from defaults", async () => {
     expect(await getPrefs()).toEqual(DEFAULT_PREFS);
     expect(DEFAULT_PREFS).toEqual({
-      theme: "dark",
+      theme: "light",
       notifyMeetingNotes: true,
       defaultCourse: null,
     });

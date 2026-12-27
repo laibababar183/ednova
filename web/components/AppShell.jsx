@@ -238,6 +238,10 @@ export default function AppShell({ children, isMobile = defaultIsMobile }) {
             className="app-sidebar"
             aria-label="Main"
           >
+            <p className="side-brand muted">
+              <strong>EDNOVA AI</strong>
+              Academic Companion
+            </p>
             <ul className="plain-list">
               <li>
                 <Link

@@ -73,25 +73,25 @@ The project is being built from scratch. The "implemented UI" screenshots in SRS
 - **Web components:** keep logic in `web/components/*`; pages are thin wrappers that pass navigation callbacks. Call the API only via `lib/api.js` (`apiRequest`, `ApiError`). The session JWT lives in localStorage (`lib/auth.js`). Web tests mock `fetch` with `test-utils/fetchMock.js`.
 
 ## Design system (web and extension)
-- Direction chosen by the user: "Dark navy + teal", no Figma yet (SRS 3.6 says final colors/fonts follow an approved Figma; if one arrives, change only the tokens). Material Design 3 inspired (SRS 4.5).
+- Direction chosen by the user (2026-12-27): the look of the SRS Section 5.4 screenshots (light lavender background, deep navy, white cards), as a reference and not an exact copy; look only, no function added or removed. The dark theme stays navy + teal. No Figma yet (SRS 3.6 says final colors/fonts follow an approved Figma; if one arrives, change only the tokens). Material Design 3 inspired (SRS 4.5).
 - Single source: `design/tokens.css` (colors light/dark, font, type scale, spacing, radius, shadows, focus, motion) and `design/ui.css` (shared components: buttons, inputs, cards, notices, chips, `.sync` status, `.loading`, tabs, chat bubbles, sources, `.ai-label`, course tiles, `.avatar`). The class vocabulary is listed at the top of `ui.css`.
 - Edit only `design/`, then run `npm run tokens` in `web/` and `extension/` to copy them to `web/app/design/` and `extension/src/design/` (prettier ignores the copies). The design test in each app (`lib/design.test.js`, `src/design.test.js`) fails if a copy drifts or a main color pair drops below WCAG AA (4.5:1 text, 3:1 borders/focus).
 - Every new screen in every module uses these tokens and classes: no raw hex colors, no new font, no remote fonts. App CSS (`web/app/globals.css`, `extension/src/popup.css`) holds layout only.
-- Font: Inter bundled via `@fontsource-variable/inter` (imported in `web/app/layout.jsx` and `extension/src/main.jsx`), falling back to the system stack. Never load Google Fonts or other remote assets.
-- Theme (decided with the user): **dark by default in both apps**, so the website looks like the extension. Both apps use the same tokens; only `data-theme` differs. Website: `web/lib/theme.js` (`ednova_theme` in localStorage, this browser only; a `<head>` script in `app/layout.jsx` applies it before paint) and a Theme option in Settings: Dark (default) / Light / Same as my device. Extension: the FR-030 preference, default `dark`. No `data-theme` = the system setting.
+- Font: bundled, Plus Jakarta Sans via `@fontsource-variable/plus-jakarta-sans` (imported in `web/app/layout.jsx` and `extension/src/main.jsx`), falling back to the system stack. Never load Google Fonts or other remote assets.
+- Theme (decided with the user): **light by default in both apps** (SRS 5.4 / Figure 4.17 look, 2026-12-27). Both apps use the same tokens; only `data-theme` differs. Website: `web/lib/theme.js` (`ednova_theme` in localStorage, this browser only; a `<head>` script in `app/layout.jsx` applies it before paint) and a Theme option in Settings: Light (default) / Dark / Same as my device. Extension: the FR-030 preference, default `light`. No `data-theme` = the system setting.
 - The meeting room stays always dark (`.theme-dark`), whatever the theme.
 - Website app shell (`web/components/AppShell.jsx`, used by `app/(site)/layout.jsx`). Every new signed-in page renders inside it; never build its own header or nav.
-  - Top bar: navy like the extension header. It holds the hamburger, the EDNOVA "E" logo and name (never a Google logo or Google branding) and the avatar (the user's initial, `.avatar`). The avatar menu has the name, email, Settings and Sign out.
+  - Top bar: white (surface color). It holds the hamburger, the EDNOVA "E" logo and name (never a Google logo or Google branding) and the avatar (the user's initial, `.avatar`). The avatar menu has the name, email, Settings and Sign out.
   - Left sidebar on `/dashboard`, `/courses/*`, `/performance` and `/settings` only (`isAppPath`): Home, "Enrolled" with the user's courses (initial in a teal circle, name, section), Performance (M-08), Settings and Sign out. Add an item only when its page exists; never a placeholder (no Meetings/Notes until those modules ship).
   - On desktop the hamburger shrinks the sidebar to icons (remembered in localStorage). Below 768px it is an overlay drawer with a scrim: Escape or the scrim closes it, and focus moves in and back to the hamburger.
   - There is a "Skip to content" link, and focus rings stay visible.
   - The shell only reads existing APIs (`GET /api/auth/me`, `GET /api/courses`). Pages keep their own data and logic.
   - Sign-in, register, home and extension connect pages get the top bar only.
 - Course tiles (`ui.css`: `.course-grid` / `.course-tile`, like the extension course cards):
-  - A teal band on top, the name as a link stretched over the whole tile, the section, the `.sync` chip, "Last updated" and "N materials indexed".
+  - The course initial in a soft colored square and the `.sync` badge on top, the name as a link stretched over the whole tile, the section, "Last updated" and "N materials indexed".
   - Footer actions ("Sync now", the Classroom link) sit above the link, so they never open the course.
-  - On hover the tile lifts and its border turns teal (no motion with reduced motion), and there is a focus ring.
-  - Course pages start with a `.course-banner` card (teal band, name, section, actions), then `.tabs`.
+  - On hover the tile lifts and its border turns the primary color (no motion with reduced motion), and there is a focus ring.
+  - Course pages start with a `.course-banner` card (name, section, actions), then `.tabs`.
   - New list-of-things screens (M-05 notes, M-08 analytics) reuse these tile and banner patterns.
 
 ## Decided vs TBD

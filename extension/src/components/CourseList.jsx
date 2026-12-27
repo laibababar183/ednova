@@ -34,6 +34,9 @@ function GoogleNotice({ status, onOpenWebsite }) {
 function CourseRow({ course, onOpen }) {
   const body = (
     <>
+      <span className="course-initial" aria-hidden="true">
+        {course.name.trim().charAt(0).toUpperCase()}
+      </span>
       <span className="course-name">{course.name}</span>
       {course.section && (
         <span className="muted">Section {course.section}</span>

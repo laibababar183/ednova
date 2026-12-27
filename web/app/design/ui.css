@@ -4,13 +4,13 @@
  * Vocabulary (use these classes in new modules):
  *   layout: .stack .row .spread .center .plain-list
  *   text: .muted .hint .alert .error-text .ok .ok-text
- *   buttons: <button> (primary), .button (link styled as button), .secondary, .danger, .link, .link-button
+ *   buttons: <button> (primary), .button (link styled as button), .secondary, .danger, .danger-outline, .link, .link-button
  *   forms: .field .field-error .checkbox .option .picker .target-picker
  *   surfaces: .card .notice .notice.error .chip(.chip-success|-warning|-danger) .loading
  *            .skeleton(.skeleton-title|-chip) .visually-hidden
  *   sync status (FR-012): .sync.sync-{pending|syncing|success|failed}
  *   course tools: .tabs .tab .message-list .message(.user|.assistant|.insufficient) .sources .ai-label
- *   courses: .course-grid .course-tile (.course-tile-head/-link/-body/-actions) .tile-actions-end .tile-icon-button
+ *   courses: .course-grid .course-tile (.course-tile-top/-head/-link/-body/-actions) .tile-actions-end .tile-icon-button
  *            .tile-menu .tile-menu-list .tile-menu-item .hidden-classes .class-checklist
  *   materials: .material-list .material-item .material-title .material-open
  *   people: .avatar (.avatar-lg) for a user's initial
@@ -45,13 +45,13 @@ h3,
 h4 {
   margin: 0;
   line-height: 1.25;
-  color: var(--color-text);
+  color: var(--color-heading);
 }
 
 h1 {
   font-size: var(--text-2xl);
   font-weight: var(--weight-bold);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
 }
 
 h2 {
@@ -209,6 +209,18 @@ button.danger:hover:not(:disabled) {
   border-color: var(--color-danger);
   color: var(--color-surface);
   filter: brightness(0.92);
+}
+
+button.danger-outline {
+  background: var(--color-surface);
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+button.danger-outline:hover:not(:disabled) {
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger);
+  color: var(--color-danger);
 }
 
 button.link,
@@ -743,8 +755,8 @@ button.tab.active:hover {
 }
 
 /*
- * Course tiles (dashboard; same look as the extension course cards): teal band on top, name and section,
- * sync chip, materials, actions in the footer. The name link stretches over the whole tile; footer actions
+ * Course tiles (dashboard, SRS Figure 5.7 look): initial square and sync badge on top, name and section,
+ * materials, actions in the footer. The name link stretches over the whole tile; footer actions
  * sit above it, so "Sync now" never opens the course.
  */
 .course-grid {
@@ -763,7 +775,6 @@ button.tab.active:hover {
   min-height: 220px;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-top: 4px solid var(--color-primary);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
   transition:
@@ -779,7 +790,69 @@ button.tab.active:hover {
 }
 
 .course-tile-head {
-  padding: var(--space-4) var(--space-4) var(--space-2);
+  padding: var(--space-5) var(--space-5) var(--space-2);
+}
+
+.course-tile-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.course-initial {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  background: var(--color-tile-1);
+  color: var(--color-heading);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+}
+
+.course-grid > li:nth-child(5n + 2) .course-initial {
+  background: var(--color-tile-2);
+}
+
+.course-grid > li:nth-child(5n + 3) .course-initial {
+  background: var(--color-tile-3);
+}
+
+.course-grid > li:nth-child(5n + 4) .course-initial {
+  background: var(--color-tile-4);
+}
+
+.course-grid > li:nth-child(5n + 5) .course-initial {
+  background: var(--color-tile-5);
+}
+
+/* Sync status as a soft badge on the tile */
+.course-tile-top .sync {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-2);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.course-tile-top .sync-success {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.course-tile-top .sync-pending,
+.course-tile-top .sync-syncing {
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
+.course-tile-top .sync-failed {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
 }
 
 .course-tile-head h3 {
@@ -793,7 +866,7 @@ button.tab.active:hover {
 }
 
 .course-tile-link {
-  color: var(--color-text);
+  color: var(--color-heading);
   text-decoration: none;
 }
 
@@ -821,7 +894,7 @@ button.tab.active:hover {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  padding: 0 var(--space-4) var(--space-3);
+  padding: 0 var(--space-5) var(--space-4);
 }
 
 .course-tile-body p {
@@ -839,8 +912,8 @@ button.tab.active:hover {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  margin-top: auto;
-  padding: var(--space-2) var(--space-3);
+  margin: auto var(--space-5) 0;
+  padding: var(--space-3) 0;
   border-top: 1px solid var(--color-border);
 }
 

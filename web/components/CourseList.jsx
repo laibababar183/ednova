@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import Icon from "@/components/meeting/Icon";
+import { initialOf } from "@/components/meeting/layout";
 
 // Course ke sync status ke labels (FR-012, SRS Figure 4.6 states)
 const STATUS_LABELS = {
@@ -89,8 +90,8 @@ function TileMenu({ course, onToggleHidden }) {
 }
 
 /**
- * Ek course tile (design system ka tile pattern, extension ke course card jaisa): upar teal patti, naam aur
- * section, sync status chip aur aakhri kamyab update (FR-012), indexed materials, failure ki wajah, aur
+ * Ek course tile (design system ka tile pattern, SRS Figure 5.7 jaisa): upar course ka pehla harf
+ * aur sync status badge, phir naam, section aur aakhri kamyab update (FR-012), indexed materials, failure ki wajah, aur
  * footer mein "Sync now", ⋮ menu (Hide class) aur Classroom link. Poori tile course kholti hai (naam ka link
  * tile par phaila hai); footer ke buttons us ke upar hain, is liye unhein dabane se course nahi khulta.
  * Hidden tile par "Sync now" ki jagah "Unhide" (hidden class ka sync band hai).
@@ -104,6 +105,14 @@ function CourseTile({ course, onSync, onToggleHidden, notice }) {
   return (
     <li className="course-tile">
       <div className="course-tile-head">
+        <div className="course-tile-top">
+          <span className="course-initial" aria-hidden="true">
+            {initialOf(course.name)}
+          </span>
+          <p className={`sync sync-${course.sync_status}`}>
+            {STATUS_LABELS[course.sync_status] ?? course.sync_status}
+          </p>
+        </div>
         <h3>
           <Link
             className="course-tile-link"
@@ -116,9 +125,6 @@ function CourseTile({ course, onSync, onToggleHidden, notice }) {
         {course.section && <p className="muted">Section {course.section}</p>}
       </div>
       <div className="course-tile-body">
-        <p className={`sync sync-${course.sync_status}`}>
-          {STATUS_LABELS[course.sync_status] ?? course.sync_status}
-        </p>
         <p className="muted">
           {course.last_synced_at
             ? `Last updated ${formatDate(course.last_synced_at)}`

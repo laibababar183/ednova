@@ -55,7 +55,7 @@ describe("Dashboard (FR-023)", () => {
     const redirect = vi.fn();
     render(<Dashboard onSignedOut={vi.fn()} redirect={redirect} />);
 
-    expect(await screen.findByText("Welcome, Ali")).toBeTruthy();
+    expect(await screen.findByText("Welcome back, Ali")).toBeTruthy();
     expect(
       screen.getByText(
         "No courses yet. Connect Google Classroom to import them.",

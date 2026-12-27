@@ -1,7 +1,7 @@
 /*
  * Popup layout (380px). Colors, fonts, spacing and shared components come from the design system
  * (src/design/tokens.css and src/design/ui.css, copied from ../design by `npm run tokens`).
- * Theme preference (FR-030): <html data-theme="light|dark">, default dark; no attribute = system theme.
+ * Theme preference (FR-030): <html data-theme="light|dark">, default light; no attribute = system theme.
  * Only popup layout lives here; use tokens, never raw colors.
  */
 
@@ -26,14 +26,15 @@ h2 {
   background: var(--color-bg);
 }
 
-/* Header: navy band, brand and actions on one line, email on its own line */
+/* Header: white like the website top bar, brand and actions on one line, email on its own line */
 .header {
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: var(--space-3) var(--space-4) var(--space-2);
-  background: var(--color-navy);
-  color: var(--color-on-navy);
+  background: var(--color-surface);
+  color: var(--color-heading);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .header-top {
@@ -49,9 +50,8 @@ h2 {
   align-items: center;
   gap: var(--space-2);
   font-size: var(--text-lg);
-  font-weight: var(--weight-bold);
-  letter-spacing: 0.06em;
-  color: var(--color-on-navy);
+  font-weight: 800;
+  color: var(--color-heading);
 }
 
 .brand::before {
@@ -61,10 +61,9 @@ h2 {
   width: 24px;
   height: 24px;
   border-radius: var(--radius-sm);
-  background: var(--color-accent-on-navy);
-  color: var(--color-navy);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
   font-size: var(--text-sm);
-  letter-spacing: 0;
 }
 
 .header-actions {
@@ -79,20 +78,16 @@ h2 {
   padding: var(--space-1) var(--space-2);
   font-size: var(--text-sm);
   white-space: nowrap;
-  color: var(--color-on-navy);
+  color: var(--color-heading);
 }
 
 .header-actions button.link:hover:not(:disabled) {
-  background: rgb(255 255 255 / 12%);
-  color: var(--color-accent-on-navy);
-}
-
-.header-actions button.link:focus-visible {
-  outline-color: var(--color-accent-on-navy);
+  background: var(--color-primary-soft);
+  color: var(--color-on-primary-soft);
 }
 
 .header-sep {
-  color: var(--color-on-navy-muted);
+  color: var(--color-muted);
 }
 
 .header-email {
@@ -101,10 +96,6 @@ h2 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.header .header-email.muted {
-  color: var(--color-on-navy-muted);
 }
 
 .content {
@@ -148,7 +139,6 @@ button.course-button {
   gap: 2px;
   padding: var(--space-3);
   border: 1px solid var(--color-border);
-  border-left: 4px solid var(--color-primary);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   color: var(--color-text);
@@ -160,9 +150,37 @@ button.course-button {
 button.course-button:hover:not(:disabled) {
   background: var(--color-surface);
   border-color: var(--color-primary);
-  border-left-color: var(--color-primary);
   color: var(--color-text);
   box-shadow: var(--shadow-md);
+}
+
+/* Course ka pehla harf (website ke cards jaisa); text us ke dayen taraf */
+.course-button:has(.course-initial) {
+  position: relative;
+  min-height: 68px;
+  padding-left: 68px;
+}
+
+.course-button .course-initial {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+}
+
+.course-list > li:nth-child(5n + 2) .course-initial {
+  background: var(--color-tile-2);
+}
+
+.course-list > li:nth-child(5n + 3) .course-initial {
+  background: var(--color-tile-3);
+}
+
+.course-list > li:nth-child(5n + 4) .course-initial {
+  background: var(--color-tile-4);
+}
+
+.course-list > li:nth-child(5n + 5) .course-initial {
+  background: var(--color-tile-5);
 }
 
 .course-button .muted {
@@ -171,7 +189,7 @@ button.course-button:hover:not(:disabled) {
 
 .course-name {
   font-weight: var(--weight-semibold);
-  color: var(--color-text);
+  color: var(--color-heading);
 }
 
 .course-head {
@@ -186,9 +204,10 @@ button.course-button:hover:not(:disabled) {
   font-size: var(--text-xs);
 }
 
-/* Course tabs: four equal tabs */
+/* Course tabs: four equal boxed tabs (SRS Figure 4.17) */
 .tabs {
-  margin: 0 calc(-1 * var(--space-1));
+  gap: var(--space-2);
+  border-bottom: none;
 }
 
 .tab,
@@ -196,7 +215,22 @@ button.tab {
   flex: 1;
   min-height: 36px;
   padding: var(--space-2) var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
   font-size: var(--text-sm);
+}
+
+button.tab:hover:not(:disabled) {
+  border: 1px solid var(--color-primary);
+}
+
+.tab.active,
+button.tab.active,
+button.tab.active:hover:not(:disabled) {
+  border: 1px solid var(--color-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-on-primary-soft);
 }
 
 /* Chat */

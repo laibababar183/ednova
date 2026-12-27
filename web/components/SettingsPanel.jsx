@@ -32,7 +32,7 @@ const ACTIONS = {
 
 /**
  * Account settings (FR-025): Google connection, kaun si classes dikhen (Hide class, user-approved addition),
- * theme (website par default dark, sirf isi browser mein), notifications, disconnect aur deletion (FR-004).
+ * theme (website par default light, sirf isi browser mein), notifications, disconnect aur deletion (FR-004).
  * Har destructive action se pehle ConfirmDialog (BR-03). Session expire ho to onSignedOut().
  */
 export default function SettingsPanel({ onSignedOut }) {
@@ -42,7 +42,7 @@ export default function SettingsPanel({ onSignedOut }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
   const [accountDeleted, setAccountDeleted] = useState(false);
-  // Website theme (default dark; sirf isi browser mein, backend ko nahi jata)
+  // Website theme (default light; sirf isi browser mein, backend ko nahi jata)
   const [theme, setTheme] = useState(DEFAULT_THEME);
   useEffect(() => setTheme(getTheme()), []);
 
@@ -126,9 +126,14 @@ export default function SettingsPanel({ onSignedOut }) {
   const dialog = pendingAction ? ACTIONS[pendingAction] : null;
 
   return (
-    <div className="stack">
+    <div className="stack settings-page">
       <header className="row spread page-header">
-        <h1>Settings</h1>
+        <div>
+          <h1>Account Settings</h1>
+          <p className="muted">
+            Manage your linked Google account and stored data.
+          </p>
+        </div>
         <Link href="/dashboard">Back to dashboard</Link>
       </header>
 
@@ -142,11 +147,12 @@ export default function SettingsPanel({ onSignedOut }) {
       </section>
 
       <section className="card stack" aria-labelledby="google-heading">
-        <h2 id="google-heading">Google connection</h2>
+        <h2 id="google-heading">Google Account Connection</h2>
         {google.status === "not_connected" ? (
           <p>Google is not connected.</p>
         ) : (
           <>
+            <p className="overline">Connected account</p>
             <p>
               {google.status === "active"
                 ? `Connected as ${google.email}.`
@@ -154,7 +160,7 @@ export default function SettingsPanel({ onSignedOut }) {
             </p>
             <button
               type="button"
-              className="secondary"
+              className="danger-outline"
               onClick={() => setPendingAction("disconnect_google")}
             >
               Disconnect Google
@@ -174,8 +180,8 @@ export default function SettingsPanel({ onSignedOut }) {
             value={theme}
             onChange={(e) => setTheme(saveTheme(e.target.value))}
           >
-            <option value="dark">Dark (default)</option>
-            <option value="light">Light</option>
+            <option value="light">Light (default)</option>
+            <option value="dark">Dark</option>
             <option value="system">Same as my device</option>
           </select>
         </div>
@@ -194,15 +200,16 @@ export default function SettingsPanel({ onSignedOut }) {
         </label>
       </section>
 
-      <section
-        className="card stack danger-zone"
-        aria-labelledby="danger-heading"
-      >
-        <h2 id="danger-heading">Delete data</h2>
+      <section className="card stack" aria-labelledby="danger-heading">
+        <h2 id="danger-heading">Data Management</h2>
+        <p className="muted">
+          Delete everything EDNOVA has stored from your courses, or close your
+          account completely.
+        </p>
         <div className="row">
           <button
             type="button"
-            className="danger"
+            className="secondary"
             onClick={() => setPendingAction("delete_data")}
           >
             Delete all data
