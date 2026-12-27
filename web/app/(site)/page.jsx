@@ -1,6 +1,6 @@
 import Link from "next/link";
 import BackendStatus from "@/components/BackendStatus";
-import Icon from "@/components/meeting/Icon";
+import Icon from "@/components/Icon";
 
 // Landing ke feature cards (SRS Figure 5.1): sirf wo cheezein jo EDNOVA mein bani hui hain
 const FEATURES = [

@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import Icon from "@/components/meeting/Icon";
-import { initialOf } from "@/components/meeting/layout";
+import Icon from "@/components/Icon";
+import { initialOf } from "@/lib/initial";
 
 // Course ke sync status ke labels (FR-012, SRS Figure 4.6 states)
 const STATUS_LABELS = {

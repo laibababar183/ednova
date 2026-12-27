@@ -15,9 +15,8 @@ describe("returnTo (M-07 sign-in handoff)", () => {
       "https://evil.example.com",
       "//evil.example.com",
       "/settings",
-      "/meetings/../settings",
-      "/meetings/abc?next=https://evil.example.com",
-      "/meetings/",
+      "/extension/connect?next=https://evil.example.com",
+      "/extension/connect/../settings",
     ]) {
       rememberReturnTo(path);
       expect(takeReturnTo("/dashboard")).toBe("/dashboard");
@@ -27,10 +26,5 @@ describe("returnTo (M-07 sign-in handoff)", () => {
       "https://evil.example.com",
     );
     expect(takeReturnTo()).toBe("/dashboard");
-  });
-
-  it("remembers a meeting link so sign-in returns to the meeting (FR-014)", () => {
-    rememberReturnTo("/meetings/Ab3_x-9QkLm2");
-    expect(takeReturnTo()).toBe("/meetings/Ab3_x-9QkLm2");
   });
 });

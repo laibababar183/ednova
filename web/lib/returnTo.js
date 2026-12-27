@@ -3,14 +3,10 @@
 // takay koi link user ko bahar ki website par na bhej sake (open redirect).
 const KEY = "ednova_return_to";
 const ALLOWED = new Set(["/extension/connect"]);
-// M-04: meeting link (FR-014) ka path; token sirf URL-safe characters (backend secrets.token_urlsafe)
-const MEETING_PATH = /^\/meetings\/[A-Za-z0-9_-]{1,64}$/;
 
-/** Path allowlist mein hai ya meeting room ka path hai. */
+/** Path allowlist mein hai ya nahi. */
 function isAllowed(path) {
-  return (
-    typeof path === "string" && (ALLOWED.has(path) || MEETING_PATH.test(path))
-  );
+  return typeof path === "string" && ALLOWED.has(path);
 }
 
 /** Login ke baad wapas aane ka path yaad rakhta hai (sirf allowlist wala). */
